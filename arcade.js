@@ -40,13 +40,14 @@ const GAMES = [
     description: 'MERGE DEFENSE',
     screenshot: 'games/house/screenshots/gameplay.png',
   },
-  // comingSoon: 게임이 준비되면 이 플래그를 지우고 path/screenshot을 채운다
+  // 빈 자리는 comingSoon: true로 둔다 (path/screenshot 생략)
   {
-    id: 'coming-soon-1',
-    title: '준비 중',
+    id: 'shuriken',
+    title: '표창 시뮬레이터',
+    path: 'games/shuriken/index.html',
     color: '#AA77FF',
-    description: 'COMING SOON',
-    comingSoon: true,
+    description: '3D MERGE ACTION',
+    screenshot: 'games/shuriken/screenshots/gameplay.png',
   },
 ];
 
