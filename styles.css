@@ -348,3 +348,6 @@ body {
 #joycon-log.bad { color: #ffb0a0; }
 .joycon-side em { display: block; margin-top: 6px; font: 700 13px ui-monospace, Menlo, monospace; color: #FFD700; }
 .joycon-side em:empty { display: none; }
+#joycon-auto { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; background: #0d1f30; font-size: 13px; line-height: 1.55; color: #c4d3e4; word-break: keep-all; }
+#joycon-auto:empty { display: none; }
+#joycon-auto code { font-family: ui-monospace, Menlo, monospace; color: #FFD700; word-break: break-all; user-select: all; }

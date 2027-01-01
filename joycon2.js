@@ -17,7 +17,7 @@
   const frame = $('game-iframe'), modal = $('joycon-modal'), logEl = $('joycon-log'), NAME = { L: '왼쪽', R: '오른쪽' };
   const isMac = /Mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform);
   const con = { L: null, R: null };
-  let pairing = false;
+  let pairing = false, paused = false;   // paused: 사용자가 직접 끊으면 자동 연결을 쉰다
 
   // 응답 없는 기기에서 영원히 기다리지 않도록 단계마다 시간을 제한한다
   const within = (p, ms, step) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error(step), { name: 'TimeoutError' })), ms); })]).finally(() => clearTimeout(t)); };
@@ -82,9 +82,9 @@
     c.shakeAt = now; c.shaking = active; write(c, c.rumble, rumblePacket(active ? c.shakePower : 0, c.shakeNo++));
   }
 
-  async function setup(device, old) {
+  async function setup(device, old, wait = 12000) {
     const c = old || { device, side: null, on: false, bits: 0, x: 0, y: 0, cal: DEFAULT_CAL, busy: false, shakeUntil: 0, shakePower: 0, shakeAt: 0, shakeNo: 0, shaking: false };
-    const server = await within(device.gatt.connect(), 12000, '1단계: 기기 접속'), service = await within(server.getPrimaryService(SERVICE), 8000, '2단계: 조이콘 확인'), char = (id) => within(service.getCharacteristic(id), 5000, '').catch(() => null);
+    const server = await within(device.gatt.connect(), wait, '1단계: 기기 접속'), service = await within(server.getPrimaryService(SERVICE), 8000, '2단계: 조이콘 확인'), char = (id) => within(service.getCharacteristic(id), 5000, '').catch(() => null);
     if (!c.side) c.side = await char(ONLY_L) ? 'L' : await char(ONLY_R) ? 'R' : con.L ? 'R' : 'L';
     const input = await within(service.getCharacteristic(INPUT), 5000, '3단계: 입력 찾기'), response = await char(RESPONSE); c.cmd = await char(COMMAND); c.rumble = await char(RUMBLE[c.side]);
     if (con[c.side] && con[c.side] !== c) drop(con[c.side]);
@@ -120,25 +120,63 @@
       if (e.name === 'NotFoundError' && /cancel/i.test(e.message)) log('연결을 취소했어요.'); else log(`블루투스를 쓸 수 없어요. 맥 설정에서 블루투스와 크롬의 블루투스 권한을 확인해 주세요. (${e.message})`, true);
       return;
     }
-    pairing = true; render(); log('연결하고 있어요…');
+    while (busy.has(device.id)) await sleep(200);   // 마침 저절로 연결하던 중이면 끝날 때까지 기다린다
+    if (['L', 'R'].some(s => con[s] && con[s].on && con[s].device.id === device.id)) { log('이미 연결된 조이콘이에요.'); return; }
+    pairing = true; paused = false; render(); log('연결하고 있어요…');
     try {
       const c = await setup(device, ['L', 'R'].map(s => con[s]).find(x => x && x.device.id === device.id));
       log(con.L && con.R ? '둘 다 연결됐어요! 표창 시뮬레이터를 켜 보세요.' : `${NAME[c.side]} 조이콘이 연결됐어요. 이제 ${NAME[c.side === 'L' ? 'R' : 'L']} 조이콘도 연결해 주세요.`);
     } catch (e) {
       const other = e.name === 'NotFoundError'; log(e.name === 'TimeoutError' ? `고른 기기가 대답하지 않아요 (${e.message}). 조이콘이 아닌 기기일 수 있어요. 조이콘 불이 깜빡이는지 보고 다른 줄을 골라 보세요.` : other ? '고른 기기는 조이콘 2가 아니에요. 목록에서 다른 것을 골라 보세요.' : `연결하지 못했어요. 동그란 버튼을 다시 길게 누르고 해 보세요. (${e.message})`, true);
-      for (const s of ['L', 'R']) if (con[s] && con[s].device === device && !con[s].on) con[s] = null;
-      if (!['L', 'R'].some(s => con[s] && con[s].device === device)) try { device.gatt.disconnect(); } catch (_) { /* 이미 끊김 */ }
+      giveUp(device);
     }
-    pairing = false; render(); send();
+    pairing = false; render(); send(); remember();
   }
+  // 연결하다 만 기기를 정리한다
+  function giveUp(device) {
+    for (const s of ['L', 'R']) if (con[s] && con[s].device === device && !con[s].on) con[s] = null;
+    if (!['L', 'R'].some(s => con[s] && con[s].device === device)) try { device.gatt.disconnect(); } catch (_) { /* 이미 끊김 */ }
+  }
+
+  // 자동 연결: 전에 허락한 조이콘이 신호를 보내면 목록 없이 바로 연결한다.
+  // 크롬 설정(chrome://flags/#enable-web-bluetooth-new-permissions-backend)을 켜야 getDevices가 생긴다.
+  const known = new Map(), skip = new Map(), busy = new Set(), canAuto = !!(navigator.bluetooth && navigator.bluetooth.getDevices);
+  async function remember() {
+    if (!canAuto) return;
+    try { for (const d of await navigator.bluetooth.getDevices()) if (!known.has(d.id) && d.watchAdvertisements) { known.set(d.id, d); d.addEventListener('advertisementreceived', () => { heardAt = performance.now(); autoConnect(d); }); } } catch (_) { /* 권한 없음 */ }
+    watch(); autoHelp();
+  }
+  // 창이 가려지거나 포커스를 잃으면 크롬이 감시를 멈추므로 주기적으로 다시 건다
+  // 감시 중이라고 나오면서도 신호를 못 받는 일이 있어, 한동안 조용하면 껐다가 다시 켠다
+  let heardAt = 0, watchAt = 0, stop = null;
+  function watch(fresh) {
+    const now = performance.now(), idle = [...known.values()].filter(d => !(d.gatt && d.gatt.connected));
+    if (paused || pairing || busy.size || !idle.length || !document.hasFocus()) return;
+    if (stop && (fresh || now - Math.max(heardAt, watchAt) > 8000)) { stop.abort(); stop = null; setTimeout(watch, 300); return; }
+    if (!stop) { stop = new AbortController(); watchAt = now; }
+    for (const d of idle) if (!d.watchingAdvertisements) d.watchAdvertisements({ signal: stop.signal }).catch(() => {});
+  }
+  async function autoConnect(d) {
+    if (pairing || paused || busy.has(d.id) || performance.now() < (skip.get(d.id) || 0) || ['L', 'R'].some(s => con[s] && con[s].device.id === d.id)) return;
+    busy.add(d.id); log('저장된 조이콘을 찾았어요. 연결하고 있어요…');   // 한쪽이 멈춰도 다른 쪽은 연결되게 따로 잠근다
+    try { const c = await setup(d, null, 5000); log(con.L && con.R ? '둘 다 연결됐어요!' : `${NAME[c.side]} 조이콘이 저절로 연결됐어요.`); } catch (e) {
+      skip.set(d.id, e.name === 'NotFoundError' ? Infinity : performance.now() + 500); giveUp(d); log(`아직 연결하지 못했어요. 계속 찾고 있으니 동그란 버튼을 다시 길게 눌러 보세요. (${e.message})`, true);   // 조이콘이 아닌 기기는 다시 시도하지 않는다
+    }
+    busy.delete(d.id); render(); send();
+  }
+  function autoHelp() {
+    $('joycon-auto').innerHTML = !navigator.bluetooth ? '' : !canAuto ? '<b>다음부터 저절로 연결하려면:</b> 크롬 주소창에 <code>chrome://flags/#enable-web-bluetooth-new-permissions-backend</code> 를 붙여 넣고 <b>Enabled</b>로 바꾼 뒤 크롬을 다시 시작하세요.'
+      : known.size ? `<b>자동 연결 켜짐</b> · 기억한 기기 ${known.size}개. 조이콘의 동그란 버튼만 길게 누르면 저절로 연결돼요. 두 개를 같이 눌러도 돼요.` : '<b>자동 연결 켜짐</b> · 이번 한 번만 목록에서 고르면 다음부터는 저절로 연결돼요.';
+  }
+  if (canAuto) { setInterval(() => watch(), 2000); addEventListener('focus', () => watch(true)); }
 
   $('joycon-btn').addEventListener('click', () => { $('joycon-btn').blur(); modal.classList.remove('hidden'); render(); if (!navigator.bluetooth) log('이 브라우저는 조이콘 2를 연결할 수 없어요. 구글 크롬에서 열어 주세요.', true); });
   $('joycon-close').addEventListener('click', () => modal.classList.add('hidden'));
   $('joycon-pair').addEventListener('click', pair);
-  $('joycon-off').addEventListener('click', () => { ['L', 'R'].forEach(s => con[s] && drop(con[s])); render(); send(); log('연결을 끊었어요.'); });
+  $('joycon-off').addEventListener('click', () => { paused = true; ['L', 'R'].forEach(s => con[s] && drop(con[s])); render(); send(); log('연결을 끊었어요.'); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') modal.classList.add('hidden'); });
   addEventListener('message', (e) => { if (e.source === frame.contentWindow && e.data && e.data.type === 'joycon2-rumble') for (const s of ['L', 'R']) if (con[s] && con[s].on) { con[s].shakeUntil = performance.now() + Math.min(2000, +e.data.ms || 0); con[s].shakePower = +e.data.k || 0; } });
-  render();
+  render(); autoHelp(); remember();
 
   // 크롬 목록에 이름 대신 주소만 나올 때를 위해, 이 컴퓨터에 적어 둔 조이콘 주소를 안내한다.
   // joycon-local.json: { "L": "주소", "R": "주소" } (컴퓨터마다 달라서 git에는 올리지 않는다)

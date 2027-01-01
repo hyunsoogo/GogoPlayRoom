@@ -10,6 +10,7 @@ Three.js 오락실(`index.html`, `arcade.js`)에서 오락기를 고르면 `game
 - 스위치 2 조이콘은 맥과 크롬이 게임패드로 인식하지 못한다. 루트의 `joycon2.js`가 Web Bluetooth로 연결해 `postMessage`로 게임 iframe에 넘긴다. `joycon2.js`는 게임마다 고칠 필요가 없다.
 - 스위치 1 조이콘, 프로 컨트롤러는 맥 블루투스 설정에서 연결하고 `navigator.getGamepads()`로 읽는다(iframe의 `allow="gamepad"`는 이미 있음). 실제 기기로는 아직 시험하지 못했다.
 - 크롬에서 `http://localhost:8080`(`오락실 열기.command`)으로 열어야 한다. 게임만 따로 열면 스위치 2 조이콘은 쓸 수 없다.
+- 자동 연결: 크롬의 `chrome://flags/#enable-web-bluetooth-new-permissions-backend`를 켜면 `navigator.bluetooth.getDevices()`가 생기고, `joycon2.js`가 전에 허락한 조이콘의 신호를 기다렸다가 목록 없이 연결한다. 꺼져 있으면 연결 창에 켜는 방법이 나온다. 크롬 159에서는 기본으로 꺼져 있다.
 - 오락실을 새로고침하면 조이콘 연결이 끊긴다. 게임만 나갔다 다시 켜면 연결은 유지되고 게임은 새 코드로 열린다.
 
 ### 주고받는 메시지
