@@ -38,3 +38,11 @@
 - 이펙트: `trailFx`(꼬리), `impactFx`(명중), `mergeFx`(합체). 소리: `TOSS`, `IMPACT`, `mergeSound`. 배열 순서는 `TIERS`와 같다.
 - 밝은 챕터에서 색이 하얗게 날아가므로 모양 있는 입자와 고리는 가산 합성을 쓰지 않는다.
 - 문 장면: `cine`이 0보다 크면 `step()` 대신 `updateCine()`이 돌아 적과 주인공이 멈춘다. 문 효과는 `gateEffects()`/`updateGate()`.
+
+## 조이스틱
+- `pollPad()`가 Gamepad API 표준 배열로 읽는다(조이콘 L+R, 프로 컨트롤러, 조이콘 한 개). 실제 기기에서 배열이 다르면 게임 중 P 키로 버튼·축 번호를 보고 맞춘다.
+- iframe에는 `allow="gamepad"`가 필요하다(루트 `index.html`).
+- 스위치 2 조이콘은 표준 게임패드가 아니라서 오락실의 `joycon2.js`가 Web Bluetooth로 연결하고 `postMessage`로 게임에 넘긴다(`arcadePad`). 게임만 따로 열면 쓸 수 없다.
+- 크롬 기기 목록에는 조이콘이 주소로만 나올 수 있어, 루트의 `joycon-local.json`(git 제외, `{L, R}`)에 적은 주소를 연결 창이 안내한다.
+- 던지기는 A(ZR·Y도 됨), 회피는 왼쪽 스틱이나 방향 버튼을 같은 쪽으로 두 번 톡톡(R 버튼도 됨). 사용자가 정한 배치다.
+- + 버튼은 ESC처럼 저장하고 오락실로 나간다.

@@ -2,3 +2,5 @@
 .playwright-mcp/
 /*.png
 /*.jpg
+# 이 컴퓨터에서만 통하는 조이콘 주소
+joycon-local.json

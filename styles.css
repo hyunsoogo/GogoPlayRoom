@@ -312,3 +312,39 @@ body {
     font-size: 10px;
   }
 }
+
+/* ===== 조이콘 연결 ===== */
+.hud-right { gap: 10px; }
+#joycon-btn {
+  font-family: 'Press Start 2P', cursive;
+  font-size: 16px;
+  padding: 11px 14px;
+  line-height: 1;
+  background: #1a3050;
+  color: #9fb4cc;
+  border: 2px solid #5d7896;
+  cursor: pointer;
+}
+#joycon-btn:hover { color: #fff; border-color: #fff; }
+#joycon-btn.on { color: #7dffb0; border-color: #7dffb0; }
+#joycon-modal .modal-content { max-width: 560px; padding: 30px 34px; font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+#joycon-modal .modal-title { font-size: 24px; font-weight: 800; margin-bottom: 14px; }
+#joycon-modal .hidden { display: none; }
+#joycon-modal .pixel-btn { font: 700 16px "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #dfe9f5; border-color: #8aa4c0; }
+#joycon-modal #joycon-pair { background: #FFD700; color: #1a2a40; border-color: #FFD700; }
+#joycon-modal #joycon-pair:disabled { opacity: 0.5; cursor: default; }
+#joycon-steps { text-align: left; font-size: 16px; line-height: 1.6; color: #e6eef8; padding-left: 24px; margin-bottom: 18px; word-break: keep-all; }
+#joycon-sides { display: flex; gap: 16px; justify-content: center; }
+.joycon-side { width: 180px; padding: 12px; border: 2px solid #4a6582; border-radius: 12px; color: #b9c9da; font-size: 15px; }
+.joycon-side b { display: block; margin-top: 3px; }
+.joycon-side span { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; margin: 0 auto 8px; border-radius: 50%; background: #0d1f30; }
+.joycon-side i { width: 24px; height: 24px; border-radius: 50%; background: #4a6582; }
+.joycon-side.on { border-color: #7dffb0; color: #fff; }
+.joycon-side.wait { border-color: #ffb84a; }
+.joycon-side.press { background: #2f6b52; }
+#joycon-L.on i { background: #35c3f0; }
+#joycon-R.on i { background: #ff6a4a; }
+#joycon-log { min-height: 44px; margin: 14px 0 10px; font-size: 15px; line-height: 1.45; color: #9fe8c0; word-break: keep-all; }
+#joycon-log.bad { color: #ffb0a0; }
+.joycon-side em { display: block; margin-top: 6px; font: 700 13px ui-monospace, Menlo, monospace; color: #FFD700; }
+.joycon-side em:empty { display: none; }

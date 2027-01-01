@@ -44,8 +44,8 @@
   #mergeAll { width: 100%; margin-top: 6px; padding: 8px; font-size: 17px; background: linear-gradient(#3fb572, #1f7145); }
   #mergeAll.idle { background: linear-gradient(#4a5a52, #2e3a34); color: #a9b8af; }
   #mute { position: fixed; right: 314px; top: 16px; width: 44px; height: 42px; font-size: 20px; background: rgba(18,22,36,.86); }
-  #keys { position: fixed; left: 16px; bottom: 14px; padding: 8px 13px; font-size: 15px; color: #e9efff; pointer-events: none; }
-  #keys b { color: #ffe07a; }
+  #keys, #padkeys { position: fixed; left: 16px; bottom: 14px; padding: 8px 13px; font-size: 15px; color: #e9efff; pointer-events: none; }
+  #keys b, #padkeys b { color: #ffe07a; }
   #msg { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); padding: 10px 24px; font-size: 23px; font-weight: 800; text-align: center; opacity: 0; transition: opacity .25s; pointer-events: none; }
   #msg.show { opacity: 1; }
   #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 130px 40px #e01f1f; }
@@ -76,6 +76,7 @@
     <button id="summon"></button>
     <button id="mergeAll">모두 합체 (R)</button>
   </div>
+  <div id="padkeys" class="plate off"></div>
   <div id="keys" class="plate"><b>방향키</b> 이동 · <b>A D</b> 시점 회전 · <b>클릭 / F</b> 표창 던지기 · <b>스페이스</b> 점프(두 번: 공중제비) · <b>← → 톡톡</b> 스텝 · <b>↑ ↓ 톡톡</b> 구르기 · <b>E</b> 소환 · <b>R</b> 합체</div>
   <div id="msg" class="plate"></div>
   <div id="flash"></div>
@@ -139,6 +140,7 @@ const CHAPTERS = [
 // ===== 상태 =====
 let chapter, money, slots, summons, gateOpen, cleared, muted = false;
 let state = 'title', hp = 100, hurtTimer = 0, sinceHit = 9, time = 0, kills = 0, throwCd = 0, spawnCd = 0;
+const pad = { on: false, x: 0, y: 0, lookX: 0, lookY: 0, fire: false, single: false, was: [], hold: 0, show: false, dir: '', tap: '', tapT: 0 };   // 게임패드(조이콘) 입력
 let yaw = 0, pitch = 0.3, throwing = false, rotating = false;
 let enemies = [], shots = [], stars = [], coins = [], puffs = [], labels = [], obstacles = [];
 let pick = null, msgTimer = 0, shakeCam = 0;
@@ -934,7 +936,7 @@ const CINE = 3.8, CINE_BURST = 2.7;   // 카메라가 문으로 날아가고, �
 function updateCine(dt) {
   const before = cine; cine = Math.max(0, cine - dt); time += dt; shakeCam = Math.max(0, shakeCam - dt * 0.9);
   if (before > CINE_BURST && cine <= CINE_BURST) {
-    shakeCam = 1.1; sfx.win(); tone(60, 0.9, 'sawtooth', 0.12, 30); gate.userData.wave = 1;
+    rumble(700, 1); shakeCam = 1.1; sfx.win(); tone(60, 0.9, 'sawtooth', 0.12, 30); gate.userData.wave = 1;
     $('flash').classList.remove('go'); void $('flash').offsetWidth; $('flash').classList.add('go');
     bigCard(`CHAPTER ${chapter} CLEAR`, '문이 열렸다!');
     for (let i = 0; i < 3; i++) firework(GATE.x + (i - 1) * 7, 11 + i % 2 * 3, GATE.z - 3);
@@ -1033,6 +1035,7 @@ function enemyShot(e, a) {
 }
 function hurtPlayer(d) {
   if (player.act) return;
+  rumble(160, 0.6);
   hp -= d; sinceHit = 0; hurtTimer = 0.35; shakeCam = Math.max(shakeCam, 0.35); sfx.hurt();
 }
 // 표창 던지는 적과 대장의 기술. 쓰기 전에 붉게 빛나므로 보고 피할 수 있다.
@@ -1242,28 +1245,30 @@ function dodge(f, s) {
 function jump() {
   if (state !== 'play' || cine > 0 || player.act) return;
   if (player.y === 0) { player.vy = 11.5; player.jumps = 1; sfx.jump(); puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); }
-  else if (player.jumps < 2) { player.vy = 11; player.jumps = 2; player.flip = 1; player.flipDir = keys.KeyS || keys.ArrowDown ? -1 : 1; sfx.flip(); puff(player.x, player.y + 0.3, player.z, '#7fd0ff', 8, 0.6); }
+  else if (player.jumps < 2) { player.vy = 11; player.jumps = 2; player.flip = 1; player.flipDir = keys.KeyS || keys.ArrowDown || pad.y > 0.4 ? -1 : 1; sfx.flip(); puff(player.x, player.y + 0.3, player.z, '#7fd0ff', 8, 0.6); }
 }
 const turnTo = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 function step(dt) {
   time += dt;
   if (msgTimer > 0 && (msgTimer -= dt) <= 0) $('msg').classList.remove('show');
   // 이동
+  // 오른쪽 스틱이 없는 조이콘 한 개는 걷는 쪽으로 시점이 따라 돈다
+  yaw -= (pad.lookX * 2.8 + (pad.single && !player.act ? pad.x * 1.5 : 0)) * dt; pitch = Math.max(0.12, Math.min(1.2, pitch + pad.lookY * 1.4 * dt));
   if (keys.KeyA) yaw += 2.3 * dt; if (keys.KeyD) yaw -= 2.3 * dt;
-  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), s = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - pad.y, s = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0) + pad.x;
   let mx = -Math.sin(yaw) * f + Math.cos(yaw) * s, mz = -Math.cos(yaw) * f - Math.sin(yaw) * s; const ml = Math.hypot(mx, mz);
   const act = player.act;
   if (act) {
     act.t += dt; const p = Math.min(1, act.t / act.dur), v = act.dist / act.dur * (act.roll ? 1.3 - p * 0.6 : 2 * (1 - p));
     player.x += act.dx * v * dt; player.z += act.dz * v * dt; if (p >= 1) { player.act = null; player.actCd = 0.14; }
-  } else if (ml > 0) { mx /= ml; mz /= ml; player.x += mx * PLAYER_SPEED * dt; player.z += mz * PLAYER_SPEED * dt; if (player.swing <= 0) player.face = turnTo(player.face, Math.atan2(mx, mz), Math.min(1, dt * 14)); player.walk += dt * 12; }
+  } else if (ml > 0) { const sp = PLAYER_SPEED * Math.min(1, ml); mx /= ml; mz /= ml; player.x += mx * sp * dt; player.z += mz * sp * dt; if (player.swing <= 0) player.face = turnTo(player.face, Math.atan2(mx, mz), Math.min(1, dt * 14)); player.walk += dt * 12 * Math.min(1, ml); }
   collide(player, 0.55);
   player.actCd -= dt; player.flip = Math.max(0, player.flip - dt / 0.5); player.land = Math.max(0, player.land - dt * 5);
   player.vy -= 28 * dt; player.y = Math.max(0, player.y + player.vy * dt);
   if (player.y === 0) { if (player.vy < -6) { player.land = 1; sfx.land(); puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); } player.vy = 0; player.jumps = 0; }
   shakeCam = Math.max(0, shakeCam - dt * 1.6); player.swing = Math.max(0, player.swing - dt * 4); throwCd -= dt; sinceHit += dt; hurtTimer = Math.max(0, hurtTimer - dt);
   if (sinceHit > 4 && hp < 100) hp = Math.min(100, hp + 14 * dt);
-  if ((throwing || keys.KeyF) && throwCd <= 0 && !(player.act && player.act.roll)) throwStars();
+  if ((throwing || keys.KeyF || pad.fire) && throwCd <= 0 && !(player.act && player.act.roll)) throwStars();
 
   // 적
   spawnCd -= dt;
@@ -1448,7 +1453,7 @@ function drawOverlay() {
   }
 }
 function renderFrame(dt) {
-  const moving = state === 'play' && (keys.KeyW || keys.KeyS || keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown), fast = poseHero(moving);
+  const moving = state === 'play' && (keys.KeyW || keys.KeyS || keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown || pad.x || pad.y), fast = poseHero(moving);
   updateGhosts(dt, fast);
   const fov = player.act ? 59 : 52; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 9); camera.updateProjectionMatrix(); }
   updateRibbons(dt);
@@ -1517,6 +1522,7 @@ let lastTap = { code: '', t: 0 };   // 같은 방향키를 빠르게 두 번 누
 document.addEventListener('keydown', (e) => {
   // file://로 열면 오락실이 iframe의 키 입력을 볼 수 없어 메시지로 알린다
   if (e.key === 'Escape' && parent !== window) { save(); parent.postMessage('arcade-exit', '*'); return; }
+  if (e.code === 'KeyP' && !e.repeat) { pad.show = !pad.show; $('msg').classList.toggle('show', pad.show); msgTimer = pad.show ? 1e9 : 0; }   // 조이스틱 점검 표시
   if (state !== 'play') return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   keys[e.code] = true;
@@ -1547,8 +1553,50 @@ newGame();
 if (load()) { $('start').textContent = '이어서 하기'; $('reset').classList.remove('off'); }
 buildChapter();
 let lastT = performance.now(), prevT = lastT, slow = 16, sinceTune = 0;
+// ===== 게임패드 (닌텐도 스위치 조이콘, 프로 컨트롤러 등) =====
+// 표준 배열: 0 아래, 1 오른쪽, 2 왼쪽, 3 위, 4·5 L·R, 6·7 ZL·ZR, 8 −, 9 +, 12~15 십자. 스위치는 아래가 B, 오른쪽이 A.
+let arcadePad = null;   // 오락실(joycon2.js)이 넘겨주는 스위치 2 조이콘
+addEventListener('message', (e) => { if (e.source === parent && parent !== window && e.data && e.data.type === 'joycon2') arcadePad = e.data.pad && { ...e.data.pad, mapping: 'standard', buttons: e.data.pad.buttons.map(b => ({ pressed: b, value: +b })) }; });
+const padList = () => { let l = []; try { l = [...navigator.getGamepads()].filter(p => p && p.connected); } catch (_) { /* 지원 안 함 */ } return arcadePad ? [...l, arcadePad] : l; };
+function rumble(ms, k) { if (pad.on && arcadePad) parent.postMessage({ type: 'joycon2-rumble', ms, k }, '*'); if (pad.on) for (const p of padList()) try { const r = p.vibrationActuator && p.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k }); if (r) r.catch(() => {}); } catch (_) { /* 진동 없는 패드 */ } }
+function padHelp() {
+  $('padkeys').innerHTML = (pad.single ? '<b>스틱</b> 이동·시점 · <b>오른쪽 버튼</b> 던지기 · <b>아래</b> 점프 · <b>스틱 톡톡</b> 구르기·스텝 · <b>위</b> 소환 · <b>SL</b> 합체'
+    : '<b>왼쪽 스틱</b> 이동 · <b>오른쪽 스틱</b> 시점 · <b>A</b> 던지기 · <b>B</b> 점프(두 번: 공중제비) · <b>왼쪽 스틱 톡톡 / R</b> 구르기·스텝 · <b>X</b> 소환 · <b>L</b> 합체') + (parent !== window ? ` · <b>${pad.single ? '+ / −' : '+'}</b> 나가기` : '');
+  $('padkeys').classList.toggle('off', !pad.on); $('keys').classList.toggle('off', pad.on);
+}
+function pollPad(dt) {
+  const list = padList(), down = [], dead = (v) => Math.abs(v) < 0.2 ? 0 : Math.sign(v) * (Math.abs(v) - 0.2) / 0.8; let x = 0, y = 0, lx = 0, ly = 0;
+  const big = (a, b) => Math.abs(b) > Math.abs(a) ? b : a;
+  for (const p of list) {   // 여러 개가 연결돼 있으면 합쳐서 쓴다
+    p.buttons.forEach((b, i) => { if (b.pressed || b.value > 0.5) down[i] = true; });
+    x = big(x, dead(p.axes[0] || 0)); y = big(y, dead(p.axes[1] || 0)); if (p.axes.length >= 4) { lx = big(lx, dead(p.axes[2])); ly = big(ly, dead(p.axes[3])); }
+  }
+  if (pad.show) $('msg').textContent = list.length ? list.map(p => `${p.id} [${p.mapping || '비표준'}] 축 ${p.axes.map(a => a.toFixed(1)).join(', ')} · 버튼 ${p.buttons.map((b, i) => b.pressed ? i : '').filter(v => v !== '').join(', ') || '-'}`).join(' / ') : '연결된 조이스틱이 없어요. 연결한 뒤 버튼을 눌러 보세요';
+  if (down[14]) x = -1; if (down[15]) x = 1; if (down[12]) y = -1; if (down[13]) y = 1;
+  const single = list.length > 0 && list.every(p => p.axes.length < 4), used = x || y || lx || ly || down.some(Boolean);
+  if (used && (!pad.on || pad.single !== single)) { const first = !pad.on; pad.on = true; pad.single = single; padHelp(); if (first) say('조이스틱이 연결됐어요!'); }
+  if (!list.length && pad.on) { pad.on = false; padHelp(); say('조이스틱 연결이 끊겼어요'); }
+  const hit = (i) => down[i] && !pad.was[i], play = state === 'play';
+  Object.assign(pad, { x, y, lookX: lx, lookY: ly, fire: play && !!(down[1] || down[7] || down[2]) });
+  // 스틱이나 방향 버튼을 같은 쪽으로 빠르게 두 번 톡톡 밀면 회피
+  const m = Math.max(Math.abs(x), Math.abs(y)), dir = m > 0.55 ? Math.abs(x) > Math.abs(y) ? x > 0 ? 'R' : 'L' : y > 0 ? 'D' : 'U' : m < 0.3 ? '' : pad.dir;
+  if (dir !== pad.dir) {
+    pad.dir = dir; const now = performance.now();
+    if (dir && play) { if (pad.tap === dir && now - pad.tapT < 380) { dodge(...{ U: [1, 0], D: [-1, 0], L: [0, -1], R: [0, 1] }[dir]); pad.tap = ''; } else { pad.tap = dir; pad.tapT = now; } }
+  }
+  if (hit(9)) { if (parent !== window) { save(); parent.postMessage('arcade-exit', '*'); } }   // + 버튼은 ESC와 같다
+  else if (!play) { if (state === 'title' && (hit(0) || hit(1))) begin(); else if (state === 'ending' && (hit(0) || hit(1))) $('keep').click(); }
+  else {
+    if (hit(0)) jump();
+    if (hit(5)) { const side = Math.abs(x) > Math.abs(y); dodge(side ? 0 : -Math.sign(y), side ? Math.sign(x) : 0); }
+    if (hit(4) || hit(6)) mergeAll();
+    pad.hold = down[3] ? pad.hold + dt : 0; if (hit(3)) summon(); else if (pad.hold > 0.45) { pad.hold -= 0.16; if (money >= summonCost()) summon(); }   // 누르고 있으면 계속 소환
+  }
+  pad.was = down;
+}
+addEventListener('pointerdown', () => { if (ac && ac.state === 'suspended') ac.resume(); });   // 패드 버튼만으로는 브라우저가 소리를 막을 수 있다
 function loop(now) {
-  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000)); lastT = now;
+  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000)); lastT = now; pollPad(dt);
   if (state === 'play') { if (cine > 0) updateCine(dt); else step(dt); uiTick(); } else { time += dt; if (state === 'title') yaw = Math.sin(time * 0.2) * 0.5; }
   renderFrame(dt);
   slow = slow * 0.96 + (now - prevT) * 0.04; prevT = now;
