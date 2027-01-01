@@ -32,16 +32,17 @@ const GAMES = [
     description: '3D ESCAPE',
     screenshot: 'games/escape/screenshots/gameplay.png',
   },
+  {
+    id: 'house',
+    title: '집 키우기',
+    path: 'games/house/index.html',
+    color: '#44DD88',
+    description: 'MERGE DEFENSE',
+    screenshot: 'games/house/screenshots/gameplay.png',
+  },
   // comingSoon: 게임이 준비되면 이 플래그를 지우고 path/screenshot을 채운다
   {
     id: 'coming-soon-1',
-    title: '준비 중',
-    color: '#44DD88',
-    description: 'COMING SOON',
-    comingSoon: true,
-  },
-  {
-    id: 'coming-soon-2',
     title: '준비 중',
     color: '#AA77FF',
     description: 'COMING SOON',
@@ -938,6 +939,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !gameViewport.classList.contains('hidden')) {
     exitGame();
   }
+});
+
+// file://에서는 iframe의 키 입력을 직접 볼 수 없어 게임이 보내는 메시지로도 종료한다
+window.addEventListener('message', (e) => {
+  if (e.source === gameIframe.contentWindow && e.data === 'arcade-exit') exitGame();
 });
 
 gameIframe.addEventListener('load', () => {

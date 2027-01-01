@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>집 키우기</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16211a; overflow: hidden; }
+  canvas { position: fixed; inset: 0; margin: auto; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ===== 밸런스 설정 =====
+const W = 1280, H = 720;
+const TIERS = ['나무', '돌', '철', '다이아몬드', '네더라이트'];
+const COLS = 7, ROWS = 3, SLOTS = COLS * ROWS;
+const MAX_LEVEL = 849;            // 숫자가 Infinity가 되지 않는 한계 (별 170개)
+const INCOME_GROWTH = 2.2;        // 등급이 하나 오를 때 수입 배수
+const BUY_GAP = 3;                // 최고 등급보다 이만큼 낮은 집을 산다
+const AUTO_MERGE_STAR = 3, AUTO_BUY_STAR = 10;
+const GUN_STAR = 100, GUN_COOLDOWN = 5 * 60 * 1000, GUN_SECONDS = 30 * 60;
+const FENCE_X = 900, FIELD_TOP = 64, GROUND_Y = 262;
+const FENCE_MAX = 100;
+const SAVE_KEY = 'house-merge-save';
+const FONT = '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif';
+
+// ===== 상태 =====
+// houses[i]: null 또는 { level, pop, fire, pay }. level은 0부터, 5마다 별 1개가 늘어난다.
+let houses, money, best, defense, wave, gunReadyAt, autoMerge, autoBuy, muted = false;
+let invaders = [], shots = [], floats = [], parts = [], bills = [];
+let fence = FENCE_MAX, waveState = 'rest', waveTimer = 4, spawnLeft = 0, spawnTimer = 0;
+let state = 'title', toast = null, banner = null, drag = null, holdBuy = null, shake = 0;
+let gunTime = 0, gunPay = 0, resetArmed = 0, autoTimer = 0, time = 0;
+let mouse = { x: 0, y: 0 };
+
+function newGame() {
+  houses = Array(SLOTS).fill(null);
+  houses[8] = makeHouse(0); houses[9] = makeHouse(0);
+  money = 60; best = 0; defense = 0; wave = 1; gunReadyAt = 0;
+  autoMerge = autoBuy = false;
+  resetBattle();
+}
+function resetBattle() {
+  invaders = []; shots = []; fence = FENCE_MAX; waveState = 'rest'; waveTimer = 4;
+}
+const makeHouse = (level) => ({ level, pop: 1, fire: 0, pay: Math.random() * 3 });
+
+// ===== 저장 =====
+function save() {
+  if (state !== 'play') return;
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      houses: houses.map(h => h ? h.level : -1), money, best, defense, wave, gunReadyAt, autoMerge, autoBuy, muted,
+    }));
+  } catch (_) { /* 저장 불가 환경에서는 저장 없이 진행 */ }
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!s || !Array.isArray(s.houses) || s.houses.length !== SLOTS || !Number.isFinite(s.money)) return false;
+    newGame();
+    houses = s.houses.map(l => l >= 0 ? makeHouse(l) : null);
+    ({ money, best, defense, wave, gunReadyAt, autoMerge, autoBuy, muted } = s);
+    return true;
+  } catch (_) { return false; }
+}
+
+// ===== 계산 =====
+const starOf = (level) => Math.floor(level / 5) + 1;
+const tierOf = (level) => level % 5;
+const nameOf = (level) => `★${starOf(level)} ${TIERS[tierOf(level)]}`;
+const starBonus = () => Math.pow(1.02, Math.floor(starOf(best) / 10));
+const baseIncome = (level) => 5 * Math.pow(INCOME_GROWTH, level);
+const incomeOf = (level) => baseIncome(level) * starBonus();
+const totalIncome = () => houses.reduce((s, h) => s + (h && h.fire <= 0 ? incomeOf(h.level) : 0), 0);
+const buyLevel = () => Math.max(0, best - BUY_GAP);
+const housePrice = () => baseIncome(buyLevel()) * (6 + Math.min(best, 30) * 0.45);
+const defensePrice = () => baseIncome(defense) * 8;
+const defenderCount = () => defense >= 15 ? 5 : defense >= 10 ? 4 : defense >= 6 ? 3 : defense >= 3 ? 2 : 1;
+const teamDps = () => 4 * Math.pow(1.35, defense);
+
+const UNITS = ['', '만', '억', '조', '경', '해', '자', '양', '구', '간', '정', '재', '극', '항하사', '아승기', '나유타', '불가사의', '무량대수'];
+function fmt(n) {
+  if (n < 10000) return String(Math.floor(n));
+  const u = Math.floor(Math.log10(n) / 4);
+  if (u < UNITS.length) {
+    const v = n / Math.pow(10, u * 4);
+    return (v < 100 ? v.toFixed(1) : String(Math.floor(v))) + UNITS[u];
+  }
+  const e = Math.floor(Math.log10(n));
+  return (n / Math.pow(10, e)).toFixed(2) + '×10^' + e;
+}
+
+// ===== 소리 =====
+let ac = null, bgmTimer = null, bgmStep = 0;
+function audioOn() {
+  if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state === 'suspended') ac.resume();
+  if (!bgmTimer) bgmTimer = setInterval(bgmTick, 240);
+}
+function tone(f, dur, type = 'square', vol = 0.06, to = f, delay = 0) {
+  if (!ac || muted) return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+const MELODY = [392, 0, 494, 587, 0, 494, 440, 0, 392, 0, 330, 392, 0, 440, 392, 0, 349, 0, 440, 523, 0, 440, 392, 0, 330, 392, 494, 587, 523, 0, 494, 0];
+const BASS = [98, 131, 87, 98];
+function bgmTick() {
+  if (state !== 'play' || document.hidden) return;
+  const i = bgmStep++ % 32;
+  if (MELODY[i]) tone(MELODY[i], 0.2, 'triangle', 0.035);
+  if (i % 4 === 0) tone(BASS[i >> 3] * (i % 8 ? 1.5 : 1), 0.4, 'sine', 0.06);
+}
+const sfx = {
+  buy: () => tone(500, 0.1, 'square', 0.04, 800),
+  merge: (l) => { const f = 400 + (l % 5) * 90; tone(f, 0.12, 'square', 0.05); tone(f * 1.5, 0.18, 'square', 0.05, f * 1.5, 0.08); },
+  star: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, 'square', 0.05, f, i * 0.09)),
+  hit: () => tone(200, 0.07, 'square', 0.03, 90),
+  no: () => tone(160, 0.15, 'square', 0.04, 110),
+  boom: () => tone(120, 0.5, 'sawtooth', 0.09, 35),
+  gun: () => tone(900 + Math.random() * 500, 0.06, 'square', 0.03, 1600),
+};
+
+// ===== 집 그림 (픽셀 블록 스프라이트) =====
+const PALETTE = [
+  { wall: ['#a9743f', '#b98149', '#996535'], roof: ['#7a4522', '#8b5229'], trim: '#5c3317', win: '#ffe38a' },
+  { wall: ['#8f9296', '#a2a5a9', '#7d8084'], roof: ['#5a5e64', '#686c72'], trim: '#44474c', win: '#ffe38a' },
+  { wall: ['#d9dde0', '#eceff1', '#c3c9ce'], roof: ['#a8553f', '#b96049'], trim: '#8c949b', win: '#9fe0ff' },
+  { wall: ['#4fd8d3', '#7cece6', '#35bdb9'], roof: ['#1e8f9c', '#27a5b2'], trim: '#d6fffb', win: '#ffffff' },
+  { wall: ['#4a4148', '#584d56', '#3b343a'], roof: ['#2a2429', '#352d34'], trim: '#a8763e', win: '#ff8a3c' },
+];
+const sprites = PALETTE.map((p, tier) => {
+  const cv = document.createElement('canvas');
+  cv.width = 24; cv.height = 24;
+  const g = cv.getContext('2d');
+  let seed = tier * 97 + 13;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const block = (x, y, w, h, cols) => {
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) {
+      g.fillStyle = cols[Math.floor(rnd() * cols.length)];
+      g.fillRect(i, j, 1, 1);
+    }
+  };
+  const rect = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  if (tier < 3) {
+    block(4, 12, 16, 11, p.wall);
+    for (let r = 0; r < 8; r++) block(10 - r, 4 + r, 4 + r * 2, 1, p.roof);
+    if (tier > 0) block(16, 3, 3, 5, p.wall);
+    rect(2, 12, 20, 1, p.trim);
+  } else {
+    block(5, 9, 14, 14, p.wall);
+    block(1, 7, 5, 16, p.wall); block(18, 7, 5, 16, p.wall);
+    for (let r = 0; r < 4; r++) {
+      block(3 - Math.min(r, 2), 3 + r, 1 + Math.min(r, 2) * 2, 1, p.roof);
+      block(20 - Math.min(r, 2), 3 + r, 1 + Math.min(r, 2) * 2, 1, p.roof);
+    }
+    for (let r = 0; r < 6; r++) block(11 - r, 3 + r, 2 + r * 2, 1, p.roof);
+    rect(5, 9, 14, 1, p.trim);
+    rect(3, 11, 1, 3, p.win); rect(20, 11, 1, 3, p.win);
+  }
+  if (tier === 0) for (let y = 14; y < 23; y += 3) { g.globalAlpha = 0.35; rect(4, y, 16, 1, p.trim); g.globalAlpha = 1; }
+  if (tier === 2) for (const x of [4, 19]) rect(x, 13, 1, 10, p.trim);
+  rect(10, 16, 4, 7, p.trim); rect(11, 17, 2, 6, tier === 4 ? '#1b1519' : '#3d2412');
+  rect(6, 14, 3, 3, p.win); rect(15, 14, 3, 3, p.win);
+  rect(7, 14, 1, 3, p.trim); rect(16, 14, 1, 3, p.trim);
+  return cv;
+});
+
+// ===== 캔버스 =====
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+let scale = 1;
+function resize() {
+  const s = Math.min(innerWidth / W, innerHeight / H), dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.style.width = W * s + 'px'; canvas.style.height = H * s + 'px';
+  canvas.width = Math.round(W * s * dpr); canvas.height = Math.round(H * s * dpr);
+  scale = s * dpr;
+}
+addEventListener('resize', resize); resize();
+
+function text(str, x, y, size, color = '#fff', align = 'left', outline = null, maxW) {
+  ctx.font = `800 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = size / 5; ctx.lineJoin = 'round'; ctx.strokeText(str, x, y, maxW); }
+  ctx.fillStyle = color; ctx.fillText(str, x, y, maxW);
+}
+function box(x, y, w, h, r, fill, stroke, lw = 3) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+// ===== 마을 판 =====
+const BX = 20, BY = 318, CW = 122, CH = 129;
+const slotRect = (i) => ({ x: BX + (i % COLS) * CW, y: BY + Math.floor(i / COLS) * CH, w: CW - 6, h: CH - 6 });
+const slotCenter = (i) => { const r = slotRect(i); return { x: r.x + r.w / 2, y: r.y + r.h / 2 }; };
+function slotAt(x, y) {
+  for (let i = 0; i < SLOTS; i++) { const r = slotRect(i); if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i; }
+  return -1;
+}
+
+function say(msg, color = '#fff') { toast = { msg, color, t: 2 }; }
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 7, v = 60 + Math.random() * 160;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, t: 0.6, color, s: 3 + Math.random() * 5 });
+  }
+}
+function float(str, x, y, color, size = 18) { if (floats.length < 80) floats.push({ str, x, y, color, size, t: 1 }); }
+
+function onNewBest(prev) {
+  const s = starOf(best), ps = starOf(prev);
+  // 마을 발전: 지금 사는 집보다 낮은 집은 같은 등급으로 올려 짝 없는 집이 남지 않게 한다
+  houses.forEach(h => { if (h && h.level < buyLevel()) { h.level = buyLevel(); h.pop = 1; } });
+  if (s > ps) {
+    sfx.star();
+    if (s >= GUN_STAR && ps < GUN_STAR) banner = { a: '머니건 획득!', b: '5분마다 돈을 왕창 쏠 수 있어요', t: 5 };
+    else if (Math.floor(s / 10) > Math.floor(ps / 10)) banner = { a: `별 ${s}개 달성!`, b: '모든 집의 수입 +2%', t: 3.5 };
+    else if (s === AUTO_MERGE_STAR) banner = { a: '별 3개 달성!', b: '자동 합체를 쓸 수 있어요', t: 3.5 };
+    else banner = { a: `★ ${s} 나무 등급!`, b: '네더라이트를 뛰어넘었어요', t: 2 };
+  } else if (prev < 4) {
+    banner = { a: `${TIERS[tierOf(best)]} 집 완성!`, b: '집이 더 튼튼해졌어요', t: 1.6 };
+  }
+}
+function merge(from, to) {
+  const a = houses[from], b = houses[to];
+  if (!a || !b || from === to || a.level !== b.level || a.fire > 0 || b.fire > 0 || a.level >= MAX_LEVEL) return false;
+  houses[from] = null;
+  b.level++; b.pop = 1;
+  const c = slotCenter(to);
+  burst(c.x, c.y, PALETTE[tierOf(b.level)].wall[1]);
+  sfx.merge(b.level);
+  if (b.level > best) { const prev = best; best = b.level; onNewBest(prev); }
+  return true;
+}
+function autoMergeStep() {
+  const seen = new Map();
+  for (let i = 0; i < SLOTS; i++) {
+    const h = houses[i];
+    if (!h || h.fire > 0 || (drag && drag.i === i)) continue;
+    if (seen.has(h.level)) return merge(i, seen.get(h.level));
+    seen.set(h.level, i);
+  }
+  return false;
+}
+function buyHouse(quiet) {
+  const i = houses.indexOf(null), price = housePrice();
+  if (i < 0) { if (!quiet) { say('빈 땅이 없어요! 같은 집끼리 합체하세요', '#ffd36b'); sfx.no(); } return false; }
+  if (money < price) { if (!quiet) { say('돈이 모자라요', '#ff9a8a'); sfx.no(); } return false; }
+  money -= price; houses[i] = makeHouse(buyLevel()); sfx.buy();
+  return true;
+}
+function buyDefense(quiet) {
+  const price = defensePrice();
+  if (defense >= MAX_LEVEL) return false;
+  if (money < price) { if (!quiet) { say('돈이 모자라요', '#ff9a8a'); sfx.no(); } return false; }
+  const before = defenderCount();
+  money -= price; defense++; sfx.buy();
+  if (defenderCount() > before) say('새로운 방어팀원이 합류했어요!', '#9fe0ff');
+  return true;
+}
+function fireGun() {
+  if (starOf(best) < GUN_STAR) { say(`머니건은 별 ${GUN_STAR}개가 되면 얻어요`, '#ffd36b'); sfx.no(); return; }
+  if (Date.now() < gunReadyAt) { say('머니건을 충전하고 있어요', '#ffd36b'); sfx.no(); return; }
+  gunReadyAt = Date.now() + GUN_COOLDOWN;
+  // 합계를 미리 정해 바로 지급한다 (쏘는 도중에 나가도 돈을 잃지 않음)
+  gunPay = houses.reduce((s, h) => s + (h ? incomeOf(h.level) : 0), 0) * GUN_SECONDS;
+  money += gunPay; gunTime = 4;
+  banner = { a: '머니건 발사!', b: '+' + fmt(gunPay) + '원', t: 4 };
+  save();
+}
+
+// ===== 침략자 팀과 방어팀 =====
+const defenderPos = (i) => ({ x: FENCE_X + 50 + (i % 3) * 62 + (i > 2 ? 30 : 0), y: i > 2 ? GROUND_Y - 62 : GROUND_Y });
+let defenderCd = [0, 0, 0, 0, 0];
+const isBossWave = () => wave % 5 === 0;
+
+function startWave() {
+  waveState = 'fight'; spawnLeft = isBossWave() ? 1 : 4 + Math.min(4, Math.floor(wave / 5)); spawnTimer = 0;
+  if (isBossWave()) say('대장 침략자가 나타났다!', '#ff9a8a');
+}
+function spawnInvader() {
+  const boss = isBossWave(), n = boss ? 1 : 4 + Math.min(4, Math.floor(wave / 5));
+  // 마을이 강해질수록 침략자도 강해진다. 방어팀을 강화하지 않으면 밀린다.
+  const total = (boss ? 32 : 24) * Math.pow(1.35, best) * (1 + Math.min(wave, 100) * 0.01);
+  const hp = total / n;
+  invaders.push({ x: -30, y: GROUND_Y + (boss ? 0 : Math.random() * 18 - 6), hp, max: hp, boss, speed: boss ? 62 : 72 + Math.random() * 22, hurt: 0, phase: Math.random() * 6 });
+}
+function damage(v, amount) {
+  if (v.hp <= 0) return;
+  v.hp -= amount; v.hurt = 0.12;
+  if (v.hp <= 0) {
+    const pay = totalIncome() * (v.boss ? 5 : 1);
+    money += pay; float('+' + fmt(pay), v.x, v.y - 60, '#ffe36b');
+    burst(v.x, v.y - 25, '#e0524a', v.boss ? 30 : 10); sfx.hit();
+  }
+}
+function winWave() {
+  const pay = totalIncome() * 8;
+  money += pay; float('막았다! +' + fmt(pay), FENCE_X - 130, 150, '#a8ff9a', 26);
+  if (isBossWave()) {
+    const i = houses.indexOf(null);
+    if (i >= 0) { houses[i] = makeHouse(Math.min(best, buyLevel() + 1)); say('대장을 물리치고 집 한 채를 얻었어요!', '#a8ff9a'); }
+  }
+  wave++; fence = FENCE_MAX; waveState = 'rest'; waveTimer = 5;
+}
+function loseWave() {
+  const stolen = money * 0.1;
+  money -= stolen; shake = 0.5; sfx.boom();
+  houses.map((h, i) => h ? i : -1).filter(i => i >= 0).sort(() => Math.random() - 0.5).slice(0, 3).forEach(i => { houses[i].fire = 15; });
+  banner = { a: '울타리가 뚫렸다!', b: `${fmt(stolen)}원을 빼앗겼어요. 불난 집을 눌러서 꺼 주세요`, t: 4 };
+  invaders = []; shots = []; fence = FENCE_MAX; waveState = 'rest'; waveTimer = 8;
+}
+function updateBattle(dt) {
+  if (waveState === 'rest') { waveTimer -= dt; if (waveTimer <= 0) startWave(); }
+  else {
+    spawnTimer -= dt;
+    if (spawnLeft > 0 && spawnTimer <= 0) { spawnInvader(); spawnLeft--; spawnTimer = 1.1; }
+  }
+  for (const v of invaders) {
+    v.hurt -= dt; v.phase += dt * 9;
+    if (v.x < FENCE_X - (v.boss ? 50 : 26)) v.x += v.speed * dt;
+    else fence -= (v.boss ? 20 : 5) * dt;
+  }
+  if (fence <= 0) { loseWave(); return; }
+  const n = defenderCount();
+  for (let i = 0; i < n; i++) {
+    defenderCd[i] -= dt;
+    if (defenderCd[i] > 0) continue;
+    // 이미 날아가는 화살만으로 쓰러질 적은 건너뛴다
+    const target = invaders.filter(v => v.hp > shots.reduce((s, q) => s + (q.v === v ? q.dmg : 0), 0)).sort((a, b) => b.x - a.x)[0];
+    if (!target) continue;
+    const gap = [0.7, 1.1, 0.7, 1.4, 1.1][i], p = defenderPos(i);
+    defenderCd[i] = gap;
+    shots.push({ x: p.x - 12, y: p.y - 34, v: target, dmg: teamDps() / n * gap, kind: i % 3 });
+  }
+  for (const s of shots) {
+    const tx = s.v.x, ty = s.v.y - (s.v.boss ? 50 : 26), d = Math.hypot(tx - s.x, ty - s.y), step = 900 * dt;
+    s.a = Math.atan2(ty - s.y, tx - s.x);
+    if (d <= step || s.v.hp <= 0) { s.done = true; damage(s.v, s.dmg); }
+    else { s.x += (tx - s.x) / d * step; s.y += (ty - s.y) / d * step; }
+  }
+  shots = shots.filter(s => !s.done);
+  invaders = invaders.filter(v => v.hp > 0);
+  if (waveState === 'fight' && spawnLeft === 0 && invaders.length === 0) winWave();
+}
+
+// ===== 갱신 =====
+function update(dt) {
+  time += dt;
+  for (const p of parts) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 400 * dt; }
+  parts = parts.filter(p => p.t > 0);
+  for (const f of floats) { f.t -= dt; f.y -= 34 * dt; }
+  floats = floats.filter(f => f.t > 0);
+  for (const b of bills) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 260 * dt; b.r += b.vr * dt; }
+  bills = bills.filter(b => b.y < H + 40);
+  if (toast && (toast.t -= dt) <= 0) toast = null;
+  if (banner && (banner.t -= dt) <= 0) banner = null;
+  shake = Math.max(0, shake - dt); resetArmed = Math.max(0, resetArmed - dt);
+  if (state !== 'play') return;
+
+  money += totalIncome() * dt;
+  houses.forEach((h, i) => {
+    if (!h) return;
+    h.pop = Math.max(0, h.pop - dt * 4);
+    if (h.fire > 0) { h.fire -= dt; return; }
+    h.pay += dt;
+    if (h.pay >= 3) { h.pay -= 3; const c = slotCenter(i); float('+' + fmt(incomeOf(h.level) * 3), c.x, c.y - 30, '#ffe36b', 16); }
+  });
+  if (holdBuy) {
+    holdBuy.t -= dt;
+    if (holdBuy.t <= 0) { holdBuy.t = 0.12; if (!(holdBuy.kind === 'house' ? buyHouse(true) : buyDefense(true))) holdBuy.t = 0.3; }
+  }
+  autoTimer -= dt;
+  if (autoTimer <= 0) {
+    autoTimer = 0.18;
+    if (autoMerge) autoMergeStep();
+    if (autoBuy && !(defense < best + 1 && buyDefense(true))) buyHouse(true);
+  }
+  if (gunTime > 0) {
+    gunTime -= dt;
+    if (Math.random() < 0.5) sfx.gun();
+    for (let i = 0; i < 4; i++) bills.push({ x: 1060, y: 640, vx: -250 - Math.random() * 850, vy: -250 - Math.random() * 450, r: Math.random() * 6, vr: Math.random() * 8 - 4 });
+  }
+  updateBattle(dt);
+}
+
+// ===== 그리기 =====
+function drawHouse(level, cx, cy, size, pop = 0) {
+  const s = starOf(level), k = size * (1 + pop * 0.25);
+  if (s > 1) {
+    const hue = (Math.floor(s / 10) * 47 + 45) % 360, r = k * 0.62;
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    g.addColorStop(0, `hsla(${hue},95%,65%,${Math.min(0.75, 0.3 + s * 0.02)})`); g.addColorStop(1, `hsla(${hue},95%,65%,0)`);
+    ctx.fillStyle = g; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprites[tierOf(level)], cx - k / 2, cy - k / 2, k, k);
+}
+function drawStars(level, cx, y) {
+  const s = starOf(level);
+  text(s <= 5 ? '★'.repeat(s) : '★' + s, cx, y, s <= 5 ? 14 : 17, '#ffd83d', 'center', '#3a2a10');
+}
+function drawInvader(v) {
+  const k = v.boss ? 2.1 : 1, bob = Math.abs(Math.sin(v.phase)) * 4 * k, step = Math.sin(v.phase) * 5;
+  ctx.save(); ctx.translate(v.x, v.y - bob); ctx.scale(k, k);
+  const skin = v.hurt > 0 ? '#fff' : '#6fa05a', cloth = v.hurt > 0 ? '#fff' : v.boss ? '#5b2a6e' : '#a83a34';
+  ctx.fillStyle = '#3a2a2a'; ctx.fillRect(-9 + step / 2, -8, 7, 8); ctx.fillRect(2 - step / 2, -8, 7, 8);
+  ctx.fillStyle = cloth; ctx.fillRect(-11, -28, 22, 21);
+  ctx.fillStyle = skin; ctx.fillRect(-10, -46, 20, 18); ctx.fillRect(9, -24, 12, 6);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, -41, 5, 5); ctx.fillRect(6, -41, 4, 5);
+  ctx.fillStyle = '#b01818'; ctx.fillRect(2, -40, 3, 4); ctx.fillRect(7, -40, 3, 4);
+  ctx.fillStyle = '#31451f'; ctx.fillRect(2, -33, 7, 2);
+  ctx.fillStyle = v.boss ? '#ffcf3d' : '#4a4a52';
+  ctx.fillRect(-12, -50, 24, 6);
+  if (v.boss) [-12, -2, 8].forEach(x => ctx.fillRect(x, -57, 4, 8));
+  ctx.fillStyle = '#7a5230'; ctx.fillRect(18, -42, 4, 24);
+  ctx.fillStyle = '#c9d0d6'; ctx.fillRect(14, -48, 12, 9);
+  ctx.restore();
+  const bw = v.boss ? 90 : 36, by = v.y - (v.boss ? 136 : 66);
+  ctx.fillStyle = '#2a1414'; ctx.fillRect(v.x - bw / 2 - 1, by - 1, bw + 2, 7);
+  ctx.fillStyle = '#ff5a4a'; ctx.fillRect(v.x - bw / 2, by, bw * Math.max(0, v.hp / v.max), 5);
+}
+function drawDefender(i) {
+  const p = defenderPos(i), kind = i % 3, kick = Math.max(0, defenderCd[i] - 0.5) * 6;
+  ctx.save(); ctx.translate(p.x + kick, p.y);
+  ctx.fillStyle = '#2c3550'; ctx.fillRect(-9, -8, 7, 8); ctx.fillRect(2, -8, 7, 8);
+  ctx.fillStyle = ['#2f78c9', '#8d9aa8', '#6a3fb5'][kind]; ctx.fillRect(-11, -28, 22, 21);
+  ctx.fillStyle = '#f0c49a'; ctx.fillRect(-10, -46, 20, 18);
+  ctx.fillStyle = '#222'; ctx.fillRect(-7, -40, 3, 5); ctx.fillRect(0, -40, 3, 5);
+  ctx.fillStyle = ['#2b8a45', '#c5cfd8', '#4a2a8a'][kind];
+  if (kind === 2) { ctx.beginPath(); ctx.moveTo(-15, -44); ctx.lineTo(15, -44); ctx.lineTo(3, -70); ctx.fill(); }
+  else ctx.fillRect(-12, -52, 24, 8);
+  if (kind === 0) { ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(-10, -20, 15, 1.7, 4.6); ctx.stroke(); }
+  else if (kind === 1) { ctx.fillStyle = '#3d444c'; ctx.fillRect(-32, -27, 26, 11); }
+  else { ctx.fillStyle = '#8a5a2b'; ctx.fillRect(-19, -40, 4, 36); ctx.fillStyle = '#ff9af2'; ctx.fillRect(-22, -48, 10, 10); }
+  ctx.restore();
+}
+function drawField() {
+  const sky = ctx.createLinearGradient(0, FIELD_TOP, 0, 300);
+  sky.addColorStop(0, '#5fb4ea'); sky.addColorStop(1, '#cdeeff');
+  ctx.fillStyle = sky; ctx.fillRect(0, FIELD_TOP, W, 236);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 5; i++) {
+    const x = ((i * 330 + time * 8) % (W + 200)) - 120, y = 84 + (i * 37) % 50;
+    ctx.fillRect(x, y, 90, 16); ctx.fillRect(x + 18, y - 12, 48, 12);
+  }
+  ctx.fillStyle = '#86c06c';
+  for (let x = 0; x < W; x += 40) { const h = 34 + Math.round(Math.sin(x * 0.011) * 3) * 8; ctx.fillRect(x, 222 - h, 40, h + 20); }
+  ctx.fillStyle = '#5da647'; ctx.fillRect(0, 216, W, 84);
+  ctx.fillStyle = '#c9a56b'; ctx.fillRect(0, 240, FENCE_X, 42);
+  ctx.fillStyle = '#b8935a'; for (let x = 12; x < FENCE_X; x += 74) ctx.fillRect(x, 250 + (x % 3) * 8, 22, 5);
+  // 오른쪽: 지켜야 하는 마을의 대표 집
+  drawHouse(best, 1205, 218, 112);
+  // 울타리
+  const f = Math.max(0, fence / FENCE_MAX);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = f > 0.5 ? '#9a6533' : f > 0.25 ? '#8a4f2a' : '#6d3422';
+    const y = 204 + i * 20, x = FENCE_X - 4 - i * 3;
+    ctx.fillRect(x, y, 12, 30); ctx.fillStyle = '#c38a4f'; ctx.fillRect(x, y - 4, 12, 5);
+  }
+  ctx.fillStyle = '#2a1414'; ctx.fillRect(FENCE_X - 42, 182, 84, 10);
+  ctx.fillStyle = f > 0.4 ? '#6be36b' : '#ffb13d'; ctx.fillRect(FENCE_X - 40, 184, 80 * f, 6);
+  for (let i = defenderCount() - 1; i >= 0; i--) drawDefender(i);
+  invaders.slice().sort((a, b) => a.y - b.y).forEach(drawInvader);
+  for (const s of shots) {
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a || 0);
+    if (s.kind === 0) { ctx.fillStyle = '#5c3317'; ctx.fillRect(-11, -1.5, 22, 3); ctx.fillStyle = '#eee'; ctx.fillRect(8, -3, 6, 6); }
+    else { ctx.fillStyle = s.kind === 1 ? '#22262b' : '#ff9af2'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+  text('침략자 팀', 18, 86, 18, '#ffd9d2', 'left', '#7a1f1a');
+  text('방어팀', W - 18, 86, 18, '#d8ecff', 'right', '#1c4a86');
+  const label = waveState === 'rest' ? `${wave}번째 침략까지 ${Math.ceil(waveTimer)}초` : isBossWave() ? `${wave}번째 침략: 대장!` : `${wave}번째 침략`;
+  text(label, 460, 90, 22, '#fff', 'center', '#33506a');
+}
+function drawBoard() {
+  ctx.fillStyle = '#3f7d36'; ctx.fillRect(0, 300, W, H - 300);
+  ctx.fillStyle = '#2f6329'; ctx.fillRect(0, 300, W, 6);
+  const over = drag ? slotAt(mouse.x, mouse.y) : -1;
+  for (let i = 0; i < SLOTS; i++) {
+    const r = slotRect(i), h = houses[i], c = slotCenter(i);
+    const match = drag && i !== drag.i && h && h.fire <= 0 && h.level === houses[drag.i].level;
+    box(r.x, r.y, r.w, r.h, 10, i === over ? '#8fd070' : '#63a850', match ? '#ffe36b' : '#4b8c3b', match ? 5 : 3);
+    if (!h || (drag && drag.i === i)) continue;
+    drawHouse(h.level, c.x, c.y + 2, 78, h.pop);
+    drawStars(h.level, c.x, r.y + 14);
+    text(TIERS[tierOf(h.level)], c.x, r.y + r.h - 11, 14, '#fff', 'center', '#24401d');
+    if (h.fire > 0) {
+      ctx.fillStyle = 'rgba(40,10,0,0.45)'; ctx.fillRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
+      for (let k = 0; k < 5; k++) {
+        const fh = 34 + Math.sin(time * 11 + k * 2) * 12, fx = c.x - 36 + k * 18;
+        ctx.fillStyle = k % 2 ? '#ffb02e' : '#ff5a1f';
+        ctx.beginPath(); ctx.moveTo(fx - 12, c.y + 34); ctx.lineTo(fx + 12, c.y + 34); ctx.lineTo(fx, c.y + 34 - fh); ctx.fill();
+      }
+      text('눌러서 끄기!', c.x, r.y + 20, 15, '#fff', 'center', '#8a1f00');
+    }
+  }
+}
+
+// ===== 버튼 =====
+const PX = 886, PW = 378;
+const buttons = [
+  { id: 'house', x: PX, y: 318, w: PW, h: 92 },
+  { id: 'defense', x: PX, y: 420, w: PW, h: 84 },
+  { id: 'autoMerge', x: PX, y: 514, w: 184, h: 52 },
+  { id: 'autoBuy', x: PX + 194, y: 514, w: 184, h: 52 },
+  { id: 'gun', x: PX, y: 576, w: PW, h: 74 },
+  { id: 'mute', x: W - 60, y: 12, w: 44, h: 40 },
+];
+const inside = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+function drawToggle(b, name, on, star) {
+  const locked = starOf(best) < star;
+  box(b.x, b.y, b.w, b.h, 12, locked ? '#4a5548' : on ? '#2f9e57' : '#66705f', '#1f2c1c');
+  text(locked ? `${name} (★${star})` : `${name} ${on ? '켜짐' : '꺼짐'}`, b.x + b.w / 2, b.y + b.h / 2, 17, locked ? '#9aa596' : '#fff', 'center');
+}
+function drawPanel() {
+  const [bh, bd, bm, bb, bg, mu] = buttons;
+  const canH = money >= housePrice(), canD = money >= defensePrice();
+  box(bh.x, bh.y, bh.w, bh.h, 14, canH ? '#e8912d' : '#7d6a55', '#4a2d10');
+  drawHouse(buyLevel(), bh.x + 48, bh.y + 46, 66);
+  text('집 사기', bh.x + 94, bh.y + 27, 25, '#fff', 'left', '#4a2d10');
+  text(nameOf(buyLevel()), bh.x + 192, bh.y + 28, 17, '#ffeec2', 'left', null, 176);
+  text(fmt(housePrice()) + '원', bh.x + 94, bh.y + 63, 24, canH ? '#fff6b0' : '#d8c8b0', 'left', null, 270);
+
+  box(bd.x, bd.y, bd.w, bd.h, 14, canD ? '#2f78c9' : '#566678', '#14304f');
+  text('방어팀 강화', bd.x + 18, bd.y + 25, 23, '#fff', 'left', '#14304f');
+  text(`Lv.${defense + 1} · ${defenderCount()}명`, bd.x + bd.w - 18, bd.y + 26, 17, '#cfe6ff', 'right');
+  text(fmt(defensePrice()) + '원', bd.x + 18, bd.y + 58, 22, canD ? '#fff6b0' : '#c4cedb', 'left', null, 200);
+  if (defense < best - 2) text('침략자보다 약해요!', bd.x + bd.w - 18, bd.y + 58, 16, '#ffb3a6', 'right');
+
+  drawToggle(bm, '자동 합체', autoMerge, AUTO_MERGE_STAR);
+  drawToggle(bb, '자동 구매', autoBuy, AUTO_BUY_STAR);
+
+  const has = starOf(best) >= GUN_STAR, left = Math.max(0, gunReadyAt - Date.now()), ready = has && left === 0;
+  box(bg.x, bg.y, bg.w, bg.h, 14, has ? '#2a5c3a' : '#454b47', ready ? '#ffe36b' : '#1f2c1c', ready ? 5 : 3);
+  if (has && !ready) { ctx.save(); box(bg.x + 3, bg.y + 3, bg.w - 6, bg.h - 6, 11); ctx.clip(); ctx.fillStyle = '#3d8f58'; ctx.fillRect(bg.x, bg.y, bg.w * (1 - left / GUN_COOLDOWN), bg.h); ctx.restore(); }
+  ctx.save(); ctx.translate(bg.x + 48, bg.y + 36); ctx.globalAlpha = has ? 1 : 0.4;
+  ctx.fillStyle = '#ffcf3d'; ctx.fillRect(-28, -16, 50, 18); ctx.fillRect(4, 0, 14, 22);
+  ctx.fillStyle = '#5fce7c'; ctx.fillRect(-38, -13, 14, 12); ctx.fillStyle = '#c98f1c'; ctx.fillRect(-28, -16, 50, 5);
+  ctx.restore();
+  const sec = Math.ceil(left / 1000);
+  text('머니건', bg.x + 92, bg.y + 24, 22, has ? '#fff' : '#9aa596');
+  text(!has ? `별 ${GUN_STAR}개가 되면 얻어요 (지금 ${starOf(best)}개)` : ready ? '눌러서 발사!' : `충전 중 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
+    bg.x + 92, bg.y + 52, 17, ready ? '#ffe36b' : '#c9d4c5');
+
+  const s = starOf(best), next = (Math.floor(s / 10) + 1) * 10, prog = (best - (next === 10 ? 0 : (next - 11) * 5)) / ((next === 10 ? 9 : 10) * 5);
+  box(PX, 664, PW, 36, 10, '#274a22', '#1f2c1c');
+  ctx.fillStyle = '#c99a1e'; ctx.fillRect(PX + 4, 668, (PW - 8) * Math.max(0, Math.min(1, prog)), 28);
+  text(`별 ${next}개까지 ★${s} · 지금 보너스 +${((starBonus() - 1) * 100).toFixed(1)}%`, PX + PW / 2, 683, 16, '#fff', 'center', '#274a22');
+
+  // 위쪽 막대
+  ctx.fillStyle = '#1d2b3a'; ctx.fillRect(0, 0, W, FIELD_TOP);
+  ctx.fillStyle = '#ffcf3d'; ctx.beginPath(); ctx.arc(38, 32, 17, 0, 7); ctx.fill();
+  text('₩', 38, 33, 19, '#8a5a00', 'center');
+  text(fmt(money) + '원', 66, 33, 30, '#ffe36b', 'left', null, 340);
+  text(`1초에 +${fmt(totalIncome())}`, 430, 33, 21, '#bfe8b0', 'left', null, 320);
+  text(`최고 집  ${nameOf(best)}`, W - 80, 33, 23, '#fff', 'right', null, 340);
+  text(muted ? '🔇' : '🔊', mu.x + mu.w / 2, mu.y + mu.h / 2 + 1, 24, '#fff', 'center');
+}
+const titleButtons = [
+  { id: 'start', x: 440, y: 500, w: 400, h: 84 },
+  { id: 'reset', x: 540, y: 606, w: 200, h: 44 },
+];
+let hasSave = false;
+function drawTitle() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#4aa5e3'); g.addColorStop(0.7, '#cdeeff'); g.addColorStop(0.7, '#5da647'); g.addColorStop(1, '#3f7d36');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  text('집 키우기', W / 2, 120, 104, '#fff', 'center', '#8a4a16');
+  text('by 고겸', W / 2, 206, 32, '#ffe36b', 'center', '#8a4a16');
+  for (let i = 0; i < 5; i++) {
+    const x = 200 + i * 220, size = 128 + i * 12;
+    drawHouse(i, x, 372 + Math.sin(time * 2 + i) * 5, size);
+    text(TIERS[i], x, 466, 22, '#fff', 'center', '#24401d');
+    if (i < 4) text('▶', x + 112, 390, 26, '#fff', 'center', '#33506a');
+  }
+  const [s, r] = titleButtons;
+  box(s.x, s.y, s.w, s.h, 20, inside(s, mouse.x, mouse.y) ? '#ffa63d' : '#e8912d', '#4a2d10', 5);
+  text(hasSave ? '이어서 하기' : '게임 시작', W / 2, s.y + s.h / 2, 36, '#fff', 'center', '#4a2d10');
+  if (hasSave) {
+    box(r.x, r.y, r.w, r.h, 12, resetArmed ? '#b03a2e' : '#2f6329', '#1f3d1a');
+    text(resetArmed ? '정말 지울까요?' : '처음부터 하기', W / 2, r.y + r.h / 2, 18, '#fff', 'center');
+  }
+  text('같은 집끼리 끌어다 합체하고, 침략자는 눌러서 공격하세요', W / 2, 686, 20, '#fff', 'center', '#24401d');
+}
+function draw() {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (state === 'title') { drawTitle(); return; }
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 20 * shake, (Math.random() - 0.5) * 20 * shake);
+  drawField(); drawBoard(); drawPanel();
+  for (const p of parts) { ctx.globalAlpha = Math.min(1, p.t * 2.5); ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.s, p.s); }
+  for (const f of floats) { ctx.globalAlpha = Math.min(1, f.t * 2); text(f.str, f.x, f.y, f.size, f.color, 'center', '#3a2a10'); }
+  ctx.globalAlpha = 1;
+  for (const b of bills) {
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r);
+    ctx.fillStyle = '#4fbf6c'; ctx.fillRect(-19, -10, 38, 20); ctx.fillStyle = '#d9ffe2'; ctx.fillRect(-7, -6, 14, 12); ctx.restore();
+  }
+  if (drag) { const h = houses[drag.i]; drawHouse(h.level, mouse.x, mouse.y, 92); drawStars(h.level, mouse.x, mouse.y - 52); }
+  if (banner) {
+    ctx.globalAlpha = Math.min(1, banner.t * 2);
+    box(150, 108, 620, 84, 18, 'rgba(24,32,46,0.88)', '#ffe36b', 4);
+    text(banner.a, 460, 135, 29, '#ffe36b', 'center'); text(banner.b, 460, 170, 19, '#fff', 'center', null, 590);
+    ctx.globalAlpha = 1;
+  }
+  if (toast) {
+    ctx.globalAlpha = Math.min(1, toast.t * 2);
+    const ty = banner ? 198 : 112;
+    box(220, ty, 480, 38, 14, 'rgba(24,32,46,0.85)'); text(toast.msg, 460, ty + 20, 20, toast.color, 'center', null, 460);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ===== 입력 =====
+function setMouse(e) {
+  const r = canvas.getBoundingClientRect();
+  mouse = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+}
+function startPlay(fresh) {
+  if (fresh) newGame();
+  state = 'play'; save();
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || drag) return;
+  setMouse(e); audioOn();
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 캡처 불가해도 진행 */ }
+  const { x, y } = mouse;
+  if (state === 'title') {
+    if (inside(titleButtons[0], x, y)) startPlay(!hasSave);
+    else if (hasSave && inside(titleButtons[1], x, y)) { if (resetArmed) startPlay(true); else resetArmed = 3; }
+    return;
+  }
+  const b = buttons.find(b => inside(b, x, y));
+  if (b) {
+    if (b.id === 'house') { buyHouse(); holdBuy = { kind: 'house', t: 0.4 }; }
+    else if (b.id === 'defense') { buyDefense(); holdBuy = { kind: 'defense', t: 0.4 }; }
+    else if (b.id === 'gun') fireGun();
+    else if (b.id === 'mute') muted = !muted;
+    else {
+      const need = b.id === 'autoMerge' ? AUTO_MERGE_STAR : AUTO_BUY_STAR;
+      if (starOf(best) < need) { say(`별 ${need}개가 되면 쓸 수 있어요`, '#ffd36b'); sfx.no(); }
+      else if (b.id === 'autoMerge') autoMerge = !autoMerge;
+      else autoBuy = !autoBuy;
+    }
+    return;
+  }
+  if (y > FIELD_TOP && y < 300) {
+    const v = invaders.find(v => Math.abs(x - v.x) < (v.boss ? 60 : 34) && y < v.y + 14 && y > v.y - (v.boss ? 130 : 70));
+    if (v) { damage(v, teamDps() * 0.35); burst(x, y, '#fff', 4); sfx.hit(); }
+    return;
+  }
+  const i = slotAt(x, y);
+  if (i < 0 || !houses[i]) return;
+  if (houses[i].fire > 0) { houses[i].fire = 0; burst(x, y, '#7fd0ff', 18); tone(700, 0.25, 'sine', 0.05, 200); return; }
+  drag = { i };
+});
+canvas.addEventListener('pointermove', setMouse);
+function endPointer(e) {
+  holdBuy = null;
+  if (!drag) return;
+  if (e.type === 'pointerup') {
+    setMouse(e);
+    const to = slotAt(mouse.x, mouse.y), from = drag.i;
+    if (to >= 0 && to !== from && !merge(from, to)) [houses[from], houses[to]] = [houses[to], houses[from]];
+  }
+  drag = null;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', (e) => {
+  // file://로 열면 오락실이 iframe의 키 입력을 볼 수 없어 메시지로 알린다
+  if (e.key === 'Escape' && parent !== window) { save(); parent.postMessage('arcade-exit', '*'); }
+});
+addEventListener('pagehide', save);
+setInterval(save, 3000);
+
+// ===== 시작 =====
+newGame();
+hasSave = load();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
