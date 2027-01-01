@@ -24,6 +24,14 @@ const GAMES = [
     description: '3D ACTION',
     screenshot: 'games/robot-fighter/screenshots/gameplay.png',
   },
+  {
+    id: 'escape',
+    title: '고고 방탈출',
+    path: 'games/escape/index.html',
+    color: '#FF4444',
+    description: '3D ESCAPE',
+    screenshot: 'games/escape/game-start.png',
+  },
 ];
 
 // ===== DOM Elements =====
@@ -263,7 +271,7 @@ scene.background = new THREE.Color(0x1a3a5c);
 scene.fog = new THREE.FogExp2(0x1a3a5c, 0.008);
 
 const camera = new THREE.PerspectiveCamera(50, canvasContainer.clientWidth / canvasContainer.clientHeight, 0.1, 100);
-camera.position.set(0, 2.8, 6.5);
+camera.position.set(0, 2.8, 8.0);
 camera.lookAt(0, 1.4, 0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -303,7 +311,7 @@ fillLight.position.set(0, 2.5, 6);
 scene.add(fillLight);
 
 // Additional warm front lights per cabinet
-const frontLightPositions = [-2.5, 0, 2.5];
+const frontLightPositions = [-3.75, -1.25, 1.25, 3.75];
 frontLightPositions.forEach((x) => {
   const fl = new THREE.PointLight(0xfff5e0, 0.5, 6);
   fl.position.set(x, 2.0, 3.0);
@@ -311,7 +319,7 @@ frontLightPositions.forEach((x) => {
 });
 
 // Ceiling lights (visible light fixtures)
-[-3, 0, 3].forEach((x) => {
+[-4, -1.3, 1.3, 4].forEach((x) => {
   const bulbGeo = new THREE.SphereGeometry(0.15, 12, 12);
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
   const bulb = new THREE.Mesh(bulbGeo, bulbMat);
@@ -433,7 +441,7 @@ function createProps() {
   rim.position.y = 0.6;
   rim.rotation.x = Math.PI / 2;
   trashGroup.add(rim);
-  trashGroup.position.set(5.0, 0, 1.0);
+  trashGroup.position.set(6.0, 0, 1.0);
   scene.add(trashGroup);
 
   // --- Round Table with Stools (left side) ---
@@ -469,14 +477,14 @@ function createProps() {
     sLeg.position.set(sx, 0.3, sz);
     tableGroup.add(sLeg);
   });
-  tableGroup.position.set(-5.0, 0, 1.5);
+  tableGroup.position.set(-6.0, 0, 1.5);
   scene.add(tableGroup);
 
   // --- Wall Posters/Frames ---
   const posterData = [
-    { x: -5.2, y: 3.0, w: 1.2, h: 1.6, color: '#ff3333', text: 'GAME\nON!' },
-    { x: 5.2, y: 3.0, w: 1.0, h: 1.0, color: '#00bbaa', text: 'HIGH\nSCORE' },
-    { x: 5.2, y: 1.2, w: 0.9, h: 1.1, color: '#33cc66', text: 'PLAY!' },
+    { x: -6.2, y: 3.0, w: 1.2, h: 1.6, color: '#ff3333', text: 'GAME\nON!' },
+    { x: 6.2, y: 3.0, w: 1.0, h: 1.0, color: '#00bbaa', text: 'HIGH\nSCORE' },
+    { x: 6.2, y: 1.2, w: 0.9, h: 1.1, color: '#33cc66', text: 'PLAY!' },
   ];
   posterData.forEach((p) => {
     const pCanvas = document.createElement('canvas');
@@ -541,7 +549,7 @@ function createProps() {
   const cap = new THREE.Mesh(capGeo, standMat);
   cap.position.y = 1.28;
   gumGroup.add(cap);
-  gumGroup.position.set(-4.2, 0, 0.8);
+  gumGroup.position.set(-5.5, 0, 0.8);
   scene.add(gumGroup);
 
   // --- Kirby ---
@@ -615,7 +623,7 @@ function createProps() {
   rightCheek.scale.set(1.0, 0.7, 0.3);
   kirbyGroup.add(rightCheek);
 
-  kirbyGroup.position.set(4.2, 0, 0.5);
+  kirbyGroup.position.set(5.5, 0, 0.5);
   kirbyGroup.rotation.y = -0.3;
   scene.add(kirbyGroup);
 
@@ -661,7 +669,7 @@ const neonSign = createNeonSign();
 
 // ===== Create Cabinets =====
 const cabinetGroups = [];
-const cabinetPositions = [-2.5, 0, 2.5];
+const cabinetPositions = [-3.75, -1.25, 1.25, 3.75];
 
 GAMES.forEach((game, i) => {
   const cabinet = createArcadeCabinet(game);

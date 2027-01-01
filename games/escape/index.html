@@ -1,0 +1,2108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>고고 방탈출</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { overflow: hidden; background: #000; font-family: 'Noto Sans KR', sans-serif; }
+canvas { display: block; }
+
+#blocker {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.85);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  z-index: 100; cursor: pointer;
+}
+#blocker h1 {
+  font-size: 64px; color: #ff4444;
+  text-shadow: 0 0 30px #ff0000, 0 0 60px #880000;
+  margin-bottom: 20px; letter-spacing: 8px;
+}
+#blocker .subtitle {
+  font-size: 20px; color: #aaa; margin-bottom: 40px;
+}
+#blocker .instruction {
+  font-size: 16px; color: #666;
+  animation: pulse 2s infinite;
+}
+@keyframes pulse { 0%,100%{opacity:0.5} 50%{opacity:1} }
+
+#hud {
+  position: fixed; inset: 0;
+  pointer-events: none; z-index: 10;
+  display: none;
+}
+#crosshair {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 20px; height: 20px;
+}
+#crosshair::before, #crosshair::after {
+  content: ''; position: absolute; background: rgba(255,255,255,0.6);
+}
+#crosshair::before { width: 2px; height: 20px; left: 9px; top: 0; }
+#crosshair::after { width: 20px; height: 2px; left: 0; top: 9px; }
+
+#health-bar-container {
+  position: absolute; bottom: 30px; left: 30px;
+  width: 200px; height: 12px;
+  background: rgba(0,0,0,0.6); border: 1px solid #555;
+  border-radius: 6px; overflow: hidden;
+}
+#health-bar {
+  width: 100%; height: 100%;
+  background: linear-gradient(90deg, #ff0000, #ff4444);
+  transition: width 0.3s;
+}
+#health-label {
+  position: absolute; bottom: 46px; left: 30px;
+  color: #ccc; font-size: 12px;
+}
+
+#inventory {
+  position: absolute; bottom: 25px; right: 30px;
+  display: flex; gap: 8px;
+}
+.inv-slot {
+  width: 50px; height: 50px;
+  border: 2px solid #555; border-radius: 8px;
+  background: rgba(0,0,0,0.5);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px; color: #444;
+  position: relative;
+}
+.inv-slot.active { border-color: #ff8800; color: #ffaa00; }
+.inv-slot .label {
+  position: absolute; bottom: -18px;
+  font-size: 10px; color: #888; white-space: nowrap;
+}
+
+#message {
+  position: absolute; bottom: 100px; left: 50%;
+  transform: translateX(-50%);
+  color: #fff; font-size: 16px;
+  background: rgba(0,0,0,0.7);
+  padding: 8px 20px; border-radius: 8px;
+  opacity: 0; transition: opacity 0.3s;
+  text-align: center;
+}
+#message.show { opacity: 1; }
+
+#damage-overlay {
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(255,0,0,0.4));
+  opacity: 0; transition: opacity 0.2s;
+  pointer-events: none; z-index: 11;
+}
+
+#stage-clear {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.9);
+  display: none; flex-direction: column;
+  align-items: center; justify-content: center;
+  z-index: 200;
+}
+#stage-clear h2 { font-size: 48px; color: #44ff44; margin-bottom: 20px; }
+#stage-clear p { font-size: 20px; color: #aaa; }
+
+#game-over {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.9);
+  display: none; flex-direction: column;
+  align-items: center; justify-content: center;
+  z-index: 200; cursor: pointer;
+}
+#game-over h2 { font-size: 48px; color: #ff0000; margin-bottom: 20px; }
+#game-over p { font-size: 20px; color: #aaa; }
+
+#minimap {
+  position: absolute; top: 20px; right: 20px;
+  border: 2px solid #556;
+  border-radius: 4px;
+  background: rgba(0,0,0,0.8);
+}
+
+#stage-indicator {
+  position: absolute; top: 20px; left: 30px;
+  color: #888; font-size: 14px;
+}
+</style>
+</head>
+<body>
+
+<div id="blocker">
+  <h1>고고 방탈출</h1>
+  <div class="subtitle">어둠 속 감옥에서 탈출하라</div>
+  <div class="controls-info" style="color:#888;font-size:13px;margin-bottom:20px;line-height:1.8">
+    ↑↓ 이동 · ←→ 시점 회전 · E 줍기/열기 · F 뿅망치 공격 · P 일시정지
+  </div>
+  <div class="instruction">클릭하여 시작</div>
+</div>
+
+<div id="hud">
+  <div id="crosshair"></div>
+  <div id="stage-indicator">STAGE 1</div>
+  <div id="health-label">HP</div>
+  <div id="health-bar-container"><div id="health-bar"></div></div>
+  <div id="inventory">
+    <div class="inv-slot active" id="slot-flashlight">🔦<span class="label">손전등</span></div>
+    <div class="inv-slot" id="slot-knife">🔨<span class="label">뿅망치</span></div>
+    <div class="inv-slot" id="slot-key">🔑<span class="label">열쇠</span></div>
+  </div>
+  <div id="message"></div>
+  <canvas id="minimap" width="180" height="180"></canvas>
+</div>
+
+<div id="damage-overlay"></div>
+
+<div id="stage-clear">
+  <h2>🎉 STAGE 1 클리어!</h2>
+  <p>축하합니다! 감옥에서 탈출했습니다!</p>
+  <p style="margin-top:20px;color:#666;font-size:14px">Stage 2는 준비 중입니다...</p>
+</div>
+
+<div id="game-over">
+  <h2>GAME OVER</h2>
+  <p>클릭하여 다시 시작</p>
+</div>
+
+<script>
+window.addEventListener('game-ready', (e) => { window._game = e.detail; });
+</script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+// No PointerLockControls - all keyboard-driven
+
+// ==================== CONFIG ====================
+const CFG = {
+  CELL_SIZE: 5,
+  WALL_HEIGHT: 4,
+  WALL_THICKNESS: 0.3,
+  PLAYER_HEIGHT: 1.6,
+  PLAYER_SPEED: 6,
+  PLAYER_RADIUS: 0.35,
+  PLAYER_MAX_HP: 100,
+  KNIFE_DAMAGE: 25,
+  BAR_HITS_TO_BREAK: 6,
+  MONSTER_HP: 100,
+  MONSTER_DAMAGE: 25,
+  MONSTER_SPEED: 3,
+  MONSTER_ATTACK_RANGE: 1.8,
+  MONSTER_DETECT_RANGE: 8,
+  MONSTER_ATTACK_COOLDOWN: 1.5,
+  FLASHLIGHT_ANGLE: Math.PI / 7,
+  FLASHLIGHT_DIST: 22,
+  INTERACT_DIST: 3,
+  ATTACK_COOLDOWN: 0.6,
+  MAZE_W: 11,
+  MAZE_H: 11,
+};
+
+// ==================== AUDIO MANAGER ====================
+class AudioManager {
+  constructor() {
+    this.ctx = null;
+  }
+  init() {
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  ensure() {
+    if (!this.ctx) this.init();
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  _noise(duration, volume = 0.3) {
+    const sr = this.ctx.sampleRate;
+    const buf = this.ctx.createBuffer(1, sr * duration, sr);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * volume;
+    return buf;
+  }
+
+  playSwing() {
+    this.ensure();
+    // Whoosh sound for swing
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(200, this.ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(500, this.ctx.currentTime + 0.15);
+    osc.frequency.exponentialRampToValueAtTime(100, this.ctx.currentTime + 0.3);
+    gain.gain.setValueAtTime(0.12, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.3);
+    osc.start(); osc.stop(this.ctx.currentTime + 0.3);
+
+    // "Boing" on impact (delayed)
+    const t = this.ctx.currentTime + 0.2;
+    const boing = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    boing.type = 'sine';
+    boing.connect(bg); bg.connect(this.ctx.destination);
+    boing.frequency.setValueAtTime(300, t);
+    boing.frequency.exponentialRampToValueAtTime(150, t + 0.15);
+    bg.gain.setValueAtTime(0.2, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    boing.start(t); boing.stop(t + 0.2);
+  }
+
+  playClang() {
+    this.ensure();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(800, this.ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(200, this.ctx.currentTime + 0.3);
+    gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.3);
+    osc.start(); osc.stop(this.ctx.currentTime + 0.3);
+  }
+
+  playBreak() {
+    this.ensure();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise(0.5, 0.5);
+    const gain = this.ctx.createGain();
+    src.connect(gain); gain.connect(this.ctx.destination);
+    gain.gain.setValueAtTime(0.4, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.5);
+    src.start(); src.stop(this.ctx.currentTime + 0.5);
+  }
+
+  playPickup() {
+    this.ensure();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(500, this.ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1200, this.ctx.currentTime + 0.2);
+    gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.25);
+    osc.start(); osc.stop(this.ctx.currentTime + 0.25);
+  }
+
+  playMonsterGrowl() {
+    this.ensure();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(80, this.ctx.currentTime);
+    osc.frequency.linearRampToValueAtTime(60, this.ctx.currentTime + 0.5);
+    gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.6);
+    osc.start(); osc.stop(this.ctx.currentTime + 0.6);
+  }
+
+  playHurt() {
+    this.ensure();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise(0.3, 0.6);
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass'; filter.frequency.value = 500;
+    src.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
+    gain.gain.setValueAtTime(0.3, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.3);
+    src.start(); src.stop(this.ctx.currentTime + 0.3);
+  }
+
+  playDoorUnlock() {
+    this.ensure();
+    for (let i = 0; i < 3; i++) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.connect(gain); gain.connect(this.ctx.destination);
+      const t = this.ctx.currentTime + i * 0.1;
+      osc.frequency.setValueAtTime(600 + i * 200, t);
+      gain.gain.setValueAtTime(0.1, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      osc.start(t); osc.stop(t + 0.1);
+    }
+  }
+
+  playFootstep() {
+    this.ensure();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise(0.08, 0.2);
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass'; filter.frequency.value = 300;
+    src.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
+    gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.08);
+    src.start(); src.stop(this.ctx.currentTime + 0.08);
+  }
+
+  playMonsterHit() {
+    this.ensure();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(200, this.ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(50, this.ctx.currentTime + 0.2);
+    gain.gain.setValueAtTime(0.25, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.25);
+    osc.start(); osc.stop(this.ctx.currentTime + 0.25);
+  }
+
+  // ============ BGM ============
+  startBGM() {
+    if (this.bgmPlaying) return;
+    this.ensure();
+    this.bgmPlaying = true;
+
+    // Master bus for all BGM layers
+    this.bgmGain = this.ctx.createGain();
+    this.bgmGain.gain.value = 0.35;
+    this.bgmGain.connect(this.ctx.destination);
+
+    // --- Layer 1: Deep drone (low rumble) ---
+    this.drone = this.ctx.createOscillator();
+    this.drone.type = 'sine';
+    this.drone.frequency.value = 55; // A1
+    const droneGain = this.ctx.createGain();
+    droneGain.gain.value = 0.25;
+    // Slow LFO modulation on drone pitch
+    const droneLfo = this.ctx.createOscillator();
+    droneLfo.frequency.value = 0.08;
+    const droneLfoGain = this.ctx.createGain();
+    droneLfoGain.gain.value = 3;
+    droneLfo.connect(droneLfoGain);
+    droneLfoGain.connect(this.drone.frequency);
+    droneLfo.start();
+    this.drone.connect(droneGain);
+    droneGain.connect(this.bgmGain);
+    this.drone.start();
+
+    // --- Layer 2: Sub bass pulse ---
+    this.subPulse = this.ctx.createOscillator();
+    this.subPulse.type = 'triangle';
+    this.subPulse.frequency.value = 36.7; // D1
+    const subGain = this.ctx.createGain();
+    subGain.gain.value = 0.15;
+    // Tremolo LFO
+    const subLfo = this.ctx.createOscillator();
+    subLfo.frequency.value = 0.5;
+    const subLfoGain = this.ctx.createGain();
+    subLfoGain.gain.value = 0.15;
+    subLfo.connect(subLfoGain);
+    subLfoGain.connect(subGain.gain);
+    subLfo.start();
+    this.subPulse.connect(subGain);
+    subGain.connect(this.bgmGain);
+    this.subPulse.start();
+
+    // --- Layer 3: Eerie high pad (filtered noise) ---
+    const padBuf = this._noise(4, 0.5);
+    this.padNode = this.ctx.createBufferSource();
+    this.padNode.buffer = padBuf;
+    this.padNode.loop = true;
+    const padFilter = this.ctx.createBiquadFilter();
+    padFilter.type = 'bandpass';
+    padFilter.frequency.value = 800;
+    padFilter.Q.value = 5;
+    // Sweep the filter slowly
+    const padLfo = this.ctx.createOscillator();
+    padLfo.frequency.value = 0.05;
+    const padLfoGain = this.ctx.createGain();
+    padLfoGain.gain.value = 400;
+    padLfo.connect(padLfoGain);
+    padLfoGain.connect(padFilter.frequency);
+    padLfo.start();
+    const padGain = this.ctx.createGain();
+    padGain.gain.value = 0.08;
+    this.padNode.connect(padFilter);
+    padFilter.connect(padGain);
+    padGain.connect(this.bgmGain);
+    this.padNode.start();
+
+    // --- Layer 4: Random water drips ---
+    this._dripLoop();
+
+    // --- Layer 5: Tension melody (slow, sparse minor notes) ---
+    this._melodyLoop();
+  }
+
+  _dripLoop() {
+    if (!this.bgmPlaying) return;
+    const delay = 2 + Math.random() * 5;
+    this._dripTimeout = setTimeout(() => {
+      if (!this.bgmPlaying || !this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      const freq = 1200 + Math.random() * 2000;
+      osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.5, this.ctx.currentTime + 0.15);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.04, this.ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.15);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = 1000;
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.bgmGain);
+      osc.start();
+      osc.stop(this.ctx.currentTime + 0.15);
+      this._dripLoop();
+    }, delay * 1000);
+  }
+
+  _melodyLoop() {
+    if (!this.bgmPlaying) return;
+    // Dark minor scale notes (A minor pentatonic low octave)
+    const notes = [110, 130.81, 146.83, 164.81, 196, 110, 98, 82.41];
+    let noteIndex = 0;
+
+    const playNext = () => {
+      if (!this.bgmPlaying || !this.ctx) return;
+      const freq = notes[noteIndex % notes.length];
+      noteIndex++;
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      const t = this.ctx.currentTime;
+      osc.frequency.setValueAtTime(freq, t);
+
+      // Vibrato
+      const vib = this.ctx.createOscillator();
+      vib.frequency.value = 4;
+      const vibGain = this.ctx.createGain();
+      vibGain.gain.value = 2;
+      vib.connect(vibGain);
+      vibGain.connect(osc.frequency);
+      vib.start(t);
+      vib.stop(t + 3);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.07, t + 0.8);
+      gain.gain.linearRampToValueAtTime(0.05, t + 2);
+      gain.gain.linearRampToValueAtTime(0, t + 3);
+
+      const reverb = this.ctx.createBiquadFilter();
+      reverb.type = 'lowpass';
+      reverb.frequency.value = 600;
+
+      osc.connect(reverb);
+      reverb.connect(gain);
+      gain.connect(this.bgmGain);
+      osc.start(t);
+      osc.stop(t + 3);
+
+      const interval = 2.5 + Math.random() * 3;
+      this._melodyTimeout = setTimeout(playNext, interval * 1000);
+    };
+
+    // Start after a short delay
+    this._melodyTimeout = setTimeout(playNext, 3000);
+  }
+
+  stopBGM() {
+    this.bgmPlaying = false;
+    clearTimeout(this._dripTimeout);
+    clearTimeout(this._melodyTimeout);
+    try {
+      if (this.drone) { this.drone.stop(); this.drone = null; }
+      if (this.subPulse) { this.subPulse.stop(); this.subPulse = null; }
+      if (this.padNode) { this.padNode.stop(); this.padNode = null; }
+      if (this.bgmGain) { this.bgmGain.disconnect(); this.bgmGain = null; }
+    } catch(e) {}
+  }
+
+  // Tension BGM shift when monster is near
+  setTension(level) {
+    if (!this.bgmGain) return;
+    // level: 0 = calm, 1 = max tension
+    const vol = 0.35 + level * 0.25;
+    this.bgmGain.gain.linearRampToValueAtTime(vol, this.ctx.currentTime + 0.3);
+  }
+}
+
+// ==================== MAZE GENERATOR ====================
+function generateMaze(w, h) {
+  // Each cell: { n: bool, s: bool, e: bool, w: bool } = wall present
+  const grid = [];
+  for (let r = 0; r < h; r++) {
+    grid[r] = [];
+    for (let c = 0; c < w; c++) {
+      grid[r][c] = { n: true, s: true, e: true, w: true, visited: false };
+    }
+  }
+
+  const dirs = [
+    { dr: -1, dc: 0, from: 'n', to: 's' },
+    { dr: 1, dc: 0, from: 's', to: 'n' },
+    { dr: 0, dc: 1, from: 'e', to: 'w' },
+    { dr: 0, dc: -1, from: 'w', to: 'e' },
+  ];
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  // Iterative backtracking
+  const stack = [{ r: 0, c: 0 }];
+  grid[0][0].visited = true;
+
+  while (stack.length > 0) {
+    const cur = stack[stack.length - 1];
+    const neighbors = shuffle([...dirs]).filter(d => {
+      const nr = cur.r + d.dr, nc = cur.c + d.dc;
+      return nr >= 0 && nr < h && nc >= 0 && nc < w && !grid[nr][nc].visited;
+    });
+
+    if (neighbors.length === 0) {
+      stack.pop();
+    } else {
+      const d = neighbors[0];
+      const nr = cur.r + d.dr, nc = cur.c + d.dc;
+      grid[cur.r][cur.c][d.from] = false;
+      grid[nr][nc][d.to] = false;
+      grid[nr][nc].visited = true;
+      stack.push({ r: nr, c: nc });
+    }
+  }
+
+  // Remove some extra walls for loops (10%)
+  for (let i = 0; i < Math.floor(w * h * 0.08); i++) {
+    const r = Math.floor(Math.random() * h);
+    const c = Math.floor(Math.random() * w);
+    const d = dirs[Math.floor(Math.random() * 4)];
+    const nr = r + d.dr, nc = c + d.dc;
+    if (nr >= 0 && nr < h && nc >= 0 && nc < w) {
+      grid[r][c][d.from] = false;
+      grid[nr][nc][d.to] = false;
+    }
+  }
+
+  return grid;
+}
+
+// Find dead-ends and distances via BFS
+function bfsMaze(grid, startR, startC) {
+  const h = grid.length, w = grid[0].length;
+  const dist = Array.from({ length: h }, () => new Array(w).fill(-1));
+  const queue = [{ r: startR, c: startC }];
+  dist[startR][startC] = 0;
+  const dirs = [
+    { dr: -1, dc: 0, wall: 'n' },
+    { dr: 1, dc: 0, wall: 's' },
+    { dr: 0, dc: 1, wall: 'e' },
+    { dr: 0, dc: -1, wall: 'w' },
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const d of dirs) {
+      if (!grid[cur.r][cur.c][d.wall]) {
+        const nr = cur.r + d.dr, nc = cur.c + d.dc;
+        if (nr >= 0 && nr < h && nc >= 0 && nc < w && dist[nr][nc] === -1) {
+          dist[nr][nc] = dist[cur.r][cur.c] + 1;
+          queue.push({ r: nr, c: nc });
+        }
+      }
+    }
+  }
+  return dist;
+}
+
+// ==================== LEVEL BUILDER ====================
+class Level {
+  constructor(scene) {
+    this.scene = scene;
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    this.colliders = []; // { box: Box3 } for walls
+    this.bars = []; // { meshes: [], hitCount, id, box: Box3, cellR, cellC }
+    this.monsters = []; // { mesh, hp, pos, state, attackTimer, hitTimer }
+    this.items = []; // { mesh, type: 'knife'|'key', collected }
+    this.exitDoor = null; // { mesh, box, locked }
+    this.stairsMesh = null;
+    this.stairsPos = null;
+    this.grid = null;
+    this.playerStart = null;
+  }
+
+  build() {
+    const W = CFG.MAZE_W, H = CFG.MAZE_H;
+    const CS = CFG.CELL_SIZE;
+    const WH = CFG.WALL_HEIGHT;
+    const WT = CFG.WALL_THICKNESS;
+
+    this.grid = generateMaze(W, H);
+
+    // BFS from start (0,0) to place things
+    const dist = bfsMaze(this.grid, 0, 0);
+
+    // Find farthest reachable cells for key, exit, stairs, monsters
+    const cells = [];
+    for (let r = 0; r < H; r++)
+      for (let c = 0; c < W; c++)
+        if (dist[r][c] >= 0) cells.push({ r, c, d: dist[r][c] });
+    cells.sort((a, b) => b.d - a.d);
+
+    // Assign special cells
+    const exitCell = cells[0];
+    const keyCell = cells[Math.min(3, cells.length - 1)];
+    const stairsCell = cells[Math.min(6, cells.length - 1)];
+    const monsterCells = [];
+    for (let i = 1; i < cells.length && monsterCells.length < 3; i++) {
+      const c = cells[i];
+      if (c.d > 4 && c !== keyCell && c !== stairsCell && c !== exitCell) {
+        // Not too close to other monsters
+        const tooClose = monsterCells.some(m =>
+          Math.abs(m.r - c.r) + Math.abs(m.c - c.c) < 3
+        );
+        if (!tooClose) monsterCells.push(c);
+      }
+    }
+
+    // Materials - visible colors for a stone/brick prison
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x7a6e5d, roughness: 0.85, metalness: 0.05
+    });
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x5a5249, roughness: 0.9
+    });
+    const ceilMat = new THREE.MeshStandardMaterial({
+      color: 0x4a4440, roughness: 0.95
+    });
+    const barMat = new THREE.MeshStandardMaterial({
+      color: 0x8899aa, roughness: 0.3, metalness: 0.9
+    });
+    const doorMat = new THREE.MeshStandardMaterial({
+      color: 0x8B4513, roughness: 0.7
+    });
+
+    // Floor & ceiling
+    const floorGeo = new THREE.PlaneGeometry(W * CS, H * CS);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set((W * CS) / 2, 0, (H * CS) / 2);
+    floor.receiveShadow = true;
+    this.group.add(floor);
+
+    const ceil = new THREE.Mesh(floorGeo, ceilMat);
+    ceil.rotation.x = Math.PI / 2;
+    ceil.position.set((W * CS) / 2, WH, (H * CS) / 2);
+    this.group.add(ceil);
+
+    // Build walls
+    const wallGeoH = new THREE.BoxGeometry(CS, WH, WT);
+    const wallGeoV = new THREE.BoxGeometry(WT, WH, CS);
+
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const cx = c * CS + CS / 2;
+        const cz = r * CS + CS / 2;
+        const cell = this.grid[r][c];
+
+        // North wall
+        if (cell.n) {
+          // Skip if this is the starting cell's bar wall
+          if (r === 0 && c === 0) {
+            // Place bars here instead
+            this._addBars(cx, r * CS, 'n', r, c, barMat);
+          } else {
+            this._addWall(cx, cz - CS / 2, wallGeoH, wallMat);
+          }
+        }
+
+        // West wall
+        if (cell.w) {
+          this._addWall(cx - CS / 2, cz, wallGeoV, wallMat);
+        }
+
+        // South wall (only bottom edge)
+        if (r === H - 1 && cell.s) {
+          this._addWall(cx, cz + CS / 2, wallGeoH, wallMat);
+        }
+
+        // East wall (only right edge)
+        if (c === W - 1 && cell.e) {
+          this._addWall(cx + CS / 2, cz, wallGeoV, wallMat);
+        }
+      }
+    }
+
+    // Outer walls for edges
+    // Top
+    for (let c = 0; c < W; c++) {
+      if (this.grid[0][c].n) continue; // already placed
+      if (c === 0) continue; // bars
+      // We need outer north boundary
+    }
+    // Actually, let's add full boundary walls
+    this._addBoundaryWalls(W, H, CS, WH, WT, wallMat, exitCell);
+
+    // Player start position (center of cell 0,0)
+    this.playerStart = new THREE.Vector3(CS / 2, CFG.PLAYER_HEIGHT, CS / 2);
+
+    // Place knife in starting cell
+    this._addKnife(CS / 2 + 0.8, 0.15, CS / 2 + 0.5);
+
+    // Place key
+    const keyCx = keyCell.c * CS + CS / 2;
+    const keyCz = keyCell.r * CS + CS / 2;
+    this._addKey(keyCx, 0.15, keyCz);
+
+    // Place exit door
+    const exitCx = exitCell.c * CS + CS / 2;
+    const exitCz = exitCell.r * CS + CS / 2;
+    this._addExitDoor(exitCx, exitCz, doorMat);
+
+    // Place stairs indicator
+    const stCx = stairsCell.c * CS + CS / 2;
+    const stCz = stairsCell.r * CS + CS / 2;
+    this._addStairs(stCx, stCz);
+
+    // Place monsters
+    for (const mc of monsterCells) {
+      const mx = mc.c * CS + CS / 2;
+      const mz = mc.r * CS + CS / 2;
+      this._addMonster(mx, mz);
+    }
+  }
+
+  _addWall(x, z, geo, mat) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, CFG.WALL_HEIGHT / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+
+    const box = new THREE.Box3().setFromObject(mesh);
+    this.colliders.push({ box });
+  }
+
+  _addBoundaryWalls(W, H, CS, WH, WT, mat, exitCell) {
+    // North boundary
+    for (let c = 0; c < W; c++) {
+      if (c === 0) continue; // bars
+      const x = c * CS + CS / 2;
+      const geo = new THREE.BoxGeometry(CS, WH, WT);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, WH / 2, 0);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.colliders.push({ box: new THREE.Box3().setFromObject(mesh) });
+    }
+    // South boundary
+    for (let c = 0; c < W; c++) {
+      const isExit = exitCell.r === H - 1 && exitCell.c === c;
+      if (isExit) continue;
+      const x = c * CS + CS / 2;
+      const geo = new THREE.BoxGeometry(CS, WH, WT);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, WH / 2, H * CS);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.colliders.push({ box: new THREE.Box3().setFromObject(mesh) });
+    }
+    // West boundary
+    for (let r = 0; r < H; r++) {
+      const x = 0;
+      const z = r * CS + CS / 2;
+      const geo = new THREE.BoxGeometry(WT, WH, CS);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, WH / 2, z);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.colliders.push({ box: new THREE.Box3().setFromObject(mesh) });
+    }
+    // East boundary
+    for (let r = 0; r < H; r++) {
+      const isExit = exitCell.c === W - 1 && exitCell.r === r;
+      if (isExit) continue;
+      const x = W * CS;
+      const z = r * CS + CS / 2;
+      const geo = new THREE.BoxGeometry(WT, WH, CS);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, WH / 2, z);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.colliders.push({ box: new THREE.Box3().setFromObject(mesh) });
+    }
+  }
+
+  _addBars(cx, z, dir, cellR, cellC, mat) {
+    const barMeshes = [];
+    const barCount = 6;
+    const spacing = CFG.CELL_SIZE / (barCount + 1);
+    const barGroup = new THREE.Group();
+
+    for (let i = 1; i <= barCount; i++) {
+      const barGeo = new THREE.CylinderGeometry(0.04, 0.04, CFG.WALL_HEIGHT, 8);
+      const bar = new THREE.Mesh(barGeo, mat);
+      const bx = cx - CFG.CELL_SIZE / 2 + spacing * i;
+      bar.position.set(bx, CFG.WALL_HEIGHT / 2, z);
+      bar.castShadow = true;
+      this.group.add(bar);
+      barMeshes.push(bar);
+    }
+
+    // Horizontal bars
+    for (let y = 0; y < 2; y++) {
+      const hGeo = new THREE.CylinderGeometry(0.03, 0.03, CFG.CELL_SIZE - 0.2, 8);
+      const hBar = new THREE.Mesh(hGeo, mat);
+      hBar.rotation.z = Math.PI / 2;
+      hBar.position.set(cx, 1 + y * 2, z);
+      this.group.add(hBar);
+      barMeshes.push(hBar);
+    }
+
+    const box = new THREE.Box3(
+      new THREE.Vector3(cx - CFG.CELL_SIZE / 2, 0, z - 0.2),
+      new THREE.Vector3(cx + CFG.CELL_SIZE / 2, CFG.WALL_HEIGHT, z + 0.2)
+    );
+
+    this.bars.push({
+      meshes: barMeshes,
+      hitCount: 0,
+      id: `bar_${cellR}_${cellC}`,
+      box,
+      broken: false,
+    });
+
+    this.colliders.push({ box, isBar: true, barId: `bar_${cellR}_${cellC}` });
+  }
+
+  _addKnife(x, y, z) {
+    const group = new THREE.Group();
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0xddaa44, roughness: 0.5, emissive: 0x332200 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xff4488, roughness: 0.4, emissive: 0x441122 });
+
+    // Handle (stick)
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8), handleMat);
+    handle.rotation.x = Math.PI / 2;
+    group.add(handle);
+
+    // Hammer head (soft round shape)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), headMat);
+    head.scale.set(1, 0.8, 1.3);
+    head.position.z = -0.3;
+    group.add(head);
+
+    // Flat face of hammer
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.1, 10), headMat.clone());
+    face.material.color.setHex(0xff6699);
+    face.position.z = -0.42;
+    group.add(face);
+
+    group.position.set(x, y + 0.15, z);
+    group.rotation.y = Math.random() * Math.PI;
+    group.userData.type = 'knife';
+    this.group.add(group);
+    this.items.push({ mesh: group, type: 'knife', collected: false });
+  }
+
+  _addKey(x, y, z) {
+    const group = new THREE.Group();
+    const keyMat = new THREE.MeshStandardMaterial({
+      color: 0xffd700, metalness: 0.9, roughness: 0.2, emissive: 0x443300
+    });
+    // Ring
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 8, 16), keyMat);
+    ring.rotation.x = Math.PI / 2;
+    group.add(ring);
+    // Shaft
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.3), keyMat);
+    shaft.position.z = 0.25;
+    group.add(shaft);
+    // Teeth
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.04), keyMat);
+    tooth.position.set(0.02, 0, 0.38);
+    group.add(tooth);
+
+    group.position.set(x, y, z);
+    group.userData.type = 'key';
+    this.group.add(group);
+    this.items.push({ mesh: group, type: 'key', collected: false });
+
+    // Floating animation
+    group.userData.baseY = y;
+    group.userData.animate = (t) => {
+      group.position.y = y + Math.sin(t * 2) * 0.1 + 0.1;
+      group.rotation.y = t;
+    };
+  }
+
+  _addExitDoor(x, z, mat) {
+    const CS = CFG.CELL_SIZE;
+    const WH = CFG.WALL_HEIGHT;
+
+    // Door frame
+    const doorGeo = new THREE.BoxGeometry(CS * 0.6, WH * 0.85, 0.2);
+    const doorMesh = new THREE.Mesh(doorGeo, mat.clone());
+    doorMesh.material.color.set(0x6B3410);
+    // Find which boundary it's on
+    const gridW = CFG.MAZE_W, gridH = CFG.MAZE_H;
+    let dz = z;
+    let dx = x;
+
+    // Place on boundary
+    if (Math.floor(z / CS) >= gridH - 1) {
+      dz = gridH * CS;
+    } else if (Math.floor(x / CS) >= gridW - 1) {
+      dx = gridW * CS;
+      doorMesh.rotation.y = Math.PI / 2;
+    }
+
+    doorMesh.position.set(dx, WH * 0.425, dz);
+    doorMesh.castShadow = true;
+    doorMesh.userData.type = 'exitDoor';
+    this.group.add(doorMesh);
+
+    // Lock indicator
+    const lockGeo = new THREE.BoxGeometry(0.15, 0.15, 0.05);
+    const lockMat = new THREE.MeshStandardMaterial({
+      color: 0xff0000, emissive: 0x440000, metalness: 0.8
+    });
+    const lock = new THREE.Mesh(lockGeo, lockMat);
+    lock.position.set(dx + 0.15, WH * 0.4, dz + 0.12);
+    this.group.add(lock);
+
+    const box = new THREE.Box3().setFromObject(doorMesh).expandByScalar(0.2);
+    this.colliders.push({ box, isDoor: true });
+
+    this.exitDoor = {
+      mesh: doorMesh,
+      lockMesh: lock,
+      box,
+      locked: true,
+      position: new THREE.Vector3(dx, 0, dz),
+    };
+  }
+
+  _addStairs(x, z) {
+    const group = new THREE.Group();
+    const stepMat = new THREE.MeshStandardMaterial({
+      color: 0x6a6a5a, roughness: 0.8, emissive: 0x151510
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const step = new THREE.Mesh(
+        new THREE.BoxGeometry(2, 0.25, 0.5),
+        stepMat
+      );
+      step.position.set(0, 0.25 * i + 0.125, -0.5 * i);
+      step.castShadow = true;
+      step.receiveShadow = true;
+      group.add(step);
+    }
+
+    // Arrow pointing up (visual cue)
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.2, 0.5, 4),
+      new THREE.MeshStandardMaterial({ color: 0x44ff44, emissive: 0x114411 })
+    );
+    arrow.position.set(0, 3, -1.5);
+    group.add(arrow);
+    arrow.userData.animate = (t) => {
+      arrow.position.y = 3 + Math.sin(t * 3) * 0.2;
+      arrow.rotation.y = t;
+    };
+    this.stairsArrow = arrow;
+
+    group.position.set(x, 0, z);
+    this.group.add(group);
+    this.stairsMesh = group;
+    this.stairsPos = new THREE.Vector3(x, 0, z);
+  }
+
+  _addMonster(x, z) {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x4a1a1a, roughness: 0.8, emissive: 0x220505
+    });
+
+    // Body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.4, 0.5), bodyMat);
+    body.position.y = 1.2;
+    body.castShadow = true;
+    group.add(body);
+
+    // Head
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0x440000, roughness: 0.7, emissive: 0x110000 })
+    );
+    head.position.y = 2.2;
+    head.castShadow = true;
+    group.add(head);
+
+    // Eyes
+    const eyeMat = new THREE.MeshStandardMaterial({
+      color: 0xff0000, emissive: 0xff0000, emissiveIntensity: 2
+    });
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), eyeMat);
+    eyeL.position.set(-0.12, 2.25, -0.25);
+    group.add(eyeL);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), eyeMat);
+    eyeR.position.set(0.12, 2.25, -0.25);
+    group.add(eyeR);
+
+    // Arms
+    const armGeo = new THREE.BoxGeometry(0.2, 1.0, 0.2);
+    const armL = new THREE.Mesh(armGeo, bodyMat);
+    armL.position.set(-0.55, 1.2, 0);
+    group.add(armL);
+    const armR = new THREE.Mesh(armGeo, bodyMat);
+    armR.position.set(0.55, 1.2, 0);
+    group.add(armR);
+
+    // Legs
+    const legGeo = new THREE.BoxGeometry(0.25, 0.7, 0.25);
+    const legL = new THREE.Mesh(legGeo, bodyMat);
+    legL.position.set(-0.2, 0.35, 0);
+    group.add(legL);
+    const legR = new THREE.Mesh(legGeo, bodyMat);
+    legR.position.set(0.2, 0.35, 0);
+    group.add(legR);
+
+    group.position.set(x, 0, z);
+    this.group.add(group);
+
+    this.monsters.push({
+      mesh: group,
+      hp: CFG.MONSTER_HP,
+      attackTimer: 0,
+      hitTimer: 0,
+      state: 'idle',
+      dead: false,
+      armL, armR,
+    });
+  }
+}
+
+// ==================== GAME ====================
+class Game {
+  constructor() {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ReinhardToneMapping;
+    this.renderer.toneMappingExposure = 1.8;
+    document.body.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x000000);
+    this.scene.fog = new THREE.Fog(0x000000, 2, 25);
+
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    this.camera.position.set(0, CFG.PLAYER_HEIGHT, 0);
+
+    // Camera rotation state (keyboard-driven, no mouse/trackpad)
+    this.yaw = 0;   // left-right
+    this.pitch = 0;  // up-down
+
+    // Flashlight - main focused beam
+    this.flashlight = new THREE.SpotLight(0xfff8e8, 8, CFG.FLASHLIGHT_DIST, CFG.FLASHLIGHT_ANGLE, 0.7, 0.8);
+    this.flashlight.castShadow = true;
+    this.flashlight.shadow.mapSize.set(1024, 1024);
+    this.flashlight.shadow.camera.near = 0.1;
+    this.flashlight.shadow.camera.far = CFG.FLASHLIGHT_DIST;
+    this.scene.add(this.flashlight);
+
+    // Secondary wider/softer glow around flashlight
+    this.flashlightWide = new THREE.SpotLight(0xdde0f0, 3, CFG.FLASHLIGHT_DIST * 0.7, CFG.FLASHLIGHT_ANGLE * 2.5, 1.0, 1.0);
+    this.flashlightWide.castShadow = false;
+    this.scene.add(this.flashlightWide);
+
+    this.flashlightTarget = new THREE.Object3D();
+    this.scene.add(this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
+    this.flashlightWide.target = this.flashlightTarget;
+
+    this.scene.add(this.camera);
+
+    // Ambient: enough to see outlines of nearby walls
+    this.ambient = new THREE.AmbientLight(0x222233, 0.15);
+    this.scene.add(this.ambient);
+
+    // Point light on player for subtle surrounding fill
+    this.playerLight = new THREE.PointLight(0x445566, 0.8, 8, 1.5);
+    this.scene.add(this.playerLight);
+
+    // Held knife (FPS weapon)
+    this.heldKnife = this._createHeldKnife();
+    this.heldKnife.visible = false;
+    this.camera.add(this.heldKnife);
+
+    // Audio
+    this.audio = new AudioManager();
+
+    // State
+    this.hp = CFG.PLAYER_MAX_HP;
+    this.hasKnife = false;
+    this.hasKey = false;
+    this.playing = false;
+    this.gameover = false;
+    this.keys = {};
+    this.attackCooldown = 0;
+    this.knifeSwingTime = 0;
+    this.stepTimer = 0;
+    this.bobPhase = 0;
+    this.msgTimer = 0;
+    this.raycaster = new THREE.Raycaster();
+    this.clock = new THREE.Clock();
+
+    // Particles for bar breaking
+    this.particles = [];
+
+    // Level
+    this.level = null;
+
+    // UI elements
+    this.ui = {
+      hud: document.getElementById('hud'),
+      healthBar: document.getElementById('health-bar'),
+      message: document.getElementById('message'),
+      damageOverlay: document.getElementById('damage-overlay'),
+      slotKnife: document.getElementById('slot-knife'),
+      slotKey: document.getElementById('slot-key'),
+      blocker: document.getElementById('blocker'),
+      stageClear: document.getElementById('stage-clear'),
+      gameOver: document.getElementById('game-over'),
+      minimap: document.getElementById('minimap'),
+    };
+
+    this._setupEvents();
+  }
+
+  _createHeldKnife() {
+    const group = new THREE.Group();
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0xddaa44, roughness: 0.5 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xff4488, roughness: 0.3 });
+
+    // Handle (stick) - vertical in hand
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.4, 8), handleMat);
+    group.add(handle);
+
+    // Grip ring
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.006, 6, 12), handleMat);
+    grip.position.y = -0.1;
+    grip.rotation.x = Math.PI / 2;
+    group.add(grip);
+
+    // Hammer head pivot (so head is at top of handle)
+    const headPivot = new THREE.Group();
+    headPivot.position.y = 0.22;
+    group.add(headPivot);
+
+    // Main head (squished sphere = toy hammer look)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), headMat);
+    head.scale.set(1.2, 0.9, 1.5);
+    headPivot.add(head);
+
+    // Flat face
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.06, 10),
+      new THREE.MeshStandardMaterial({ color: 0xff6699, roughness: 0.3 }));
+    face.position.z = 0.09;
+    headPivot.add(face);
+
+    // Back face
+    const backFace = face.clone();
+    backFace.position.z = -0.09;
+    backFace.rotation.y = Math.PI;
+    headPivot.add(backFace);
+
+    // Position in FPS view (bottom-right)
+    group.position.set(0.3, -0.3, -0.35);
+    group.rotation.z = -0.3;
+    this.hammerRestRot = { x: 0, y: 0, z: -0.3 };
+    return group;
+  }
+
+  _setupEvents() {
+    // Click to start / resume
+    this.ui.blocker.addEventListener('click', () => {
+      this.audio.ensure();
+      this.ui.blocker.style.display = 'none';
+      this.ui.hud.style.display = 'block';
+      if (!this.playing && !this.gameover) {
+        this.startGame();
+      }
+      this.playing = true;
+      this.keys = {}; // clear stale keys
+      this.clock.getDelta(); // flush stale delta
+    });
+
+    // Game keys that should not trigger browser defaults
+    const gameKeys = new Set([
+      'KeyW','KeyA','KeyS','KeyD','KeyE','KeyF',
+      'ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
+      'Space','Tab'
+    ]);
+
+    // Keyboard
+    document.addEventListener('keydown', (e) => {
+      if (gameKeys.has(e.code)) e.preventDefault();
+      if (!this.playing) return;
+
+      this.keys[e.code] = true;
+      if (e.code === 'KeyF') this._onAttack();
+      if (e.code === 'KeyE') this._onInteract();
+    });
+    document.addEventListener('keyup', (e) => {
+      if (gameKeys.has(e.code)) e.preventDefault();
+      this.keys[e.code] = false;
+    });
+
+    // P key to pause (ESC can cause browser issues)
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyP' && this.playing && !this.gameover) {
+        this.playing = false;
+        this.keys = {};
+        this.ui.blocker.style.display = 'flex';
+        this.ui.blocker.querySelector('.instruction').textContent = '클릭하여 계속하기';
+        this.ui.hud.style.display = 'none';
+      }
+    });
+
+    // When window loses focus, clear all keys to prevent stuck movement
+    window.addEventListener('blur', () => { this.keys = {}; });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.keys = {};
+    });
+
+    // Prevent trackpad/mouse from affecting gameplay
+    this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.renderer.domElement.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+
+    // Resize
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Game over click to restart
+    this.ui.gameOver.addEventListener('click', () => {
+      this.ui.gameOver.style.display = 'none';
+      this.gameover = false;
+      this.restartGame();
+    });
+  }
+
+  startGame() {
+    // Clear old level
+    if (this.level) {
+      this.scene.remove(this.level.group);
+    }
+
+    this.level = new Level(this.scene);
+    this.level.build();
+
+    this.camera.position.copy(this.level.playerStart);
+    this.hp = CFG.PLAYER_MAX_HP;
+    this.hasKnife = false;
+    this.hasKey = false;
+    this.heldKnife.visible = false;
+    this.gameover = false;
+    this.ui.slotKnife.classList.remove('active');
+    this.ui.slotKey.classList.remove('active');
+    this._updateHP();
+
+    // Start BGM
+    this.audio.stopBGM();
+    this.audio.startBGM();
+  }
+
+  restartGame() {
+    this.startGame();
+    this.playing = true;
+    this.ui.blocker.style.display = 'none';
+    this.ui.hud.style.display = 'block';
+  }
+
+  _onAttack() {
+    if (this.attackCooldown > 0) return;
+    if (!this.hasKnife) return;
+
+    this.attackCooldown = CFG.ATTACK_COOLDOWN;
+    this.knifeSwingTime = 0.5;
+    this.swingPhase = 0; // 0 = start
+    this.audio.playSwing();
+
+    // Raycast
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    this.raycaster.far = CFG.INTERACT_DIST;
+
+    // Check bars
+    for (const bar of this.level.bars) {
+      if (bar.broken) continue;
+      const ray = this.raycaster.ray;
+      if (bar.box.intersectsRay(ray)) {
+        bar.hitCount++;
+        this.audio.playClang();
+
+        // Shake bars
+        for (const m of bar.meshes) {
+          m.position.x += (Math.random() - 0.5) * 0.05;
+          m.position.z += (Math.random() - 0.5) * 0.05;
+        }
+
+        if (bar.hitCount >= CFG.BAR_HITS_TO_BREAK) {
+          this._breakBar(bar);
+        }
+        return;
+      }
+    }
+
+    // Check monsters
+    for (const mon of this.level.monsters) {
+      if (mon.dead) continue;
+      const monPos = mon.mesh.position;
+      const dist = this.camera.position.distanceTo(monPos);
+      if (dist < CFG.INTERACT_DIST + 1.0) {
+        // Direction check (lenient)
+        const dir = new THREE.Vector3();
+        this.camera.getWorldDirection(dir);
+        const toMon = new THREE.Vector3().subVectors(monPos, this.camera.position).normalize();
+        if (dir.dot(toMon) > 0.3) {
+          mon.hp -= CFG.KNIFE_DAMAGE;
+          mon.hitTimer = 0.4;
+          this.audio.playMonsterHit();
+
+          // Moderate knockback (not too far so next hit still connects)
+          const kb = toMon.clone().multiplyScalar(0.4);
+          mon.mesh.position.add(kb);
+
+          // Flash white and scale punch
+          mon.mesh.children.forEach(c => {
+            if (c.material) {
+              c.material.emissive?.setHex(0xffffff);
+              c.material.emissiveIntensity = 3;
+            }
+          });
+          mon.mesh.scale.set(1.3, 0.8, 1.3);
+
+          // Show damage number
+          const remaining = Math.max(0, mon.hp);
+          this.showMessage(`-${CFG.KNIFE_DAMAGE} 데미지! (적 HP: ${remaining})`, 1);
+
+          if (mon.hp <= 0) {
+            mon.dead = true;
+            mon.deathTimer = 1.0;
+            this.showMessage('적을 처치했다!', 2);
+          }
+          return;
+        }
+      }
+    }
+  }
+
+  _breakBar(bar) {
+    bar.broken = true;
+    this.audio.playBreak();
+
+    // Remove collider
+    this.level.colliders = this.level.colliders.filter(c => c.barId !== bar.id);
+
+    // Create particles
+    for (const m of bar.meshes) {
+      const pos = m.position.clone();
+      this.level.group.remove(m);
+
+      // Spawn fragments
+      for (let i = 0; i < 4; i++) {
+        const frag = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.03, 0.03, 0.3, 4),
+          new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.8 })
+        );
+        frag.position.copy(pos);
+        frag.position.x += (Math.random() - 0.5) * 0.3;
+        this.level.group.add(frag);
+        this.particles.push({
+          mesh: frag,
+          vy: Math.random() * 3 + 1,
+          vx: (Math.random() - 0.5) * 2,
+          vz: (Math.random() - 0.5) * 2,
+          life: 1.5,
+        });
+      }
+    }
+    bar.meshes = [];
+
+    this.showMessage('철창이 부서졌다!', 2);
+  }
+
+  _onInteract() {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    this.raycaster.far = CFG.INTERACT_DIST;
+
+    // Check items
+    for (const item of this.level.items) {
+      if (item.collected) continue;
+      const dist = this.camera.position.distanceTo(item.mesh.position);
+      if (dist < CFG.INTERACT_DIST) {
+        const dir = new THREE.Vector3();
+        this.camera.getWorldDirection(dir);
+        const toItem = new THREE.Vector3().subVectors(item.mesh.position, this.camera.position).normalize();
+        if (dir.dot(toItem) > 0.3 || dist < 1.5) {
+          if (item.type === 'knife') {
+            this.hasKnife = true;
+            this.heldKnife.visible = true;
+            this.ui.slotKnife.classList.add('active');
+            this.showMessage('뿅망치를 획득했다!', 2);
+          } else if (item.type === 'key') {
+            this.hasKey = true;
+            this.ui.slotKey.classList.add('active');
+            this.showMessage('열쇠를 획득했다!', 2);
+          }
+          item.collected = true;
+          this.level.group.remove(item.mesh);
+          this.audio.playPickup();
+          return;
+        }
+      }
+    }
+
+    // Check exit door
+    if (this.level.exitDoor) {
+      const doorDist = this.camera.position.distanceTo(this.level.exitDoor.position);
+      if (doorDist < CFG.INTERACT_DIST + 1) {
+        if (this.hasKey) {
+          this.level.exitDoor.locked = false;
+          this.audio.playDoorUnlock();
+          this._stageClear();
+        } else {
+          this.showMessage('잠겨 있다... 열쇠가 필요하다', 2);
+        }
+      }
+    }
+  }
+
+  _stageClear() {
+    this.playing = false;
+    this.audio.stopBGM();
+    this.ui.hud.style.display = 'none';
+    this.ui.stageClear.style.display = 'flex';
+  }
+
+  _gameOver() {
+    this.gameover = true;
+    this.playing = false;
+    this.audio.stopBGM();
+    this.ui.hud.style.display = 'none';
+    this.ui.gameOver.style.display = 'flex';
+  }
+
+  showMessage(text, duration = 2) {
+    this.ui.message.textContent = text;
+    this.ui.message.classList.add('show');
+    this.msgTimer = duration;
+  }
+
+  _updateHP() {
+    const pct = Math.max(0, this.hp / CFG.PLAYER_MAX_HP * 100);
+    this.ui.healthBar.style.width = pct + '%';
+    if (pct < 30) {
+      this.ui.healthBar.style.background = 'linear-gradient(90deg, #ff0000, #aa0000)';
+    } else {
+      this.ui.healthBar.style.background = 'linear-gradient(90deg, #cc0000, #ff4444)';
+    }
+  }
+
+  _showDamageFlash() {
+    this.ui.damageOverlay.style.opacity = '1';
+    setTimeout(() => { this.ui.damageOverlay.style.opacity = '0'; }, 200);
+  }
+
+  _checkCollision(newPos) {
+    const r = CFG.PLAYER_RADIUS;
+    const playerBox = new THREE.Box3(
+      new THREE.Vector3(newPos.x - r, newPos.y - 1, newPos.z - r),
+      new THREE.Vector3(newPos.x + r, newPos.y + 0.5, newPos.z + r)
+    );
+
+    for (const c of this.level.colliders) {
+      if (playerBox.intersectsBox(c.box)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _updateFlashlight() {
+    const camPos = this.camera.position;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+
+    const lightPos = new THREE.Vector3(camPos.x + 0.3, camPos.y - 0.1, camPos.z);
+    this.flashlight.position.copy(lightPos);
+    this.flashlightWide.position.copy(lightPos);
+
+    this.flashlightTarget.position.set(
+      camPos.x + dir.x * 10,
+      camPos.y + dir.y * 10 - 0.1,
+      camPos.z + dir.z * 10
+    );
+
+    // Fill light follows player
+    this.playerLight.position.set(camPos.x, camPos.y, camPos.z);
+  }
+
+  _movePlayer(dt) {
+    // Arrow keys only: Left/Right = turn, Up/Down = move forward/back
+    const rotSpeed = 2.5 * dt;
+    if (this.keys['ArrowLeft'])  this.yaw += rotSpeed;
+    if (this.keys['ArrowRight']) this.yaw -= rotSpeed;
+
+    // Apply rotation to camera
+    const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(euler);
+
+    const speed = CFG.PLAYER_SPEED * dt;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    dir.y = 0; dir.normalize();
+
+    let moveX = 0, moveZ = 0;
+    let moving = false;
+
+    if (this.keys['ArrowUp'])   { moveX += dir.x; moveZ += dir.z; moving = true; }
+    if (this.keys['ArrowDown']) { moveX -= dir.x; moveZ -= dir.z; moving = true; }
+
+    if (moving) {
+      const len = Math.sqrt(moveX * moveX + moveZ * moveZ);
+      if (len > 0) { moveX /= len; moveZ /= len; }
+
+      // Try full move
+      const newPos = this.camera.position.clone();
+      newPos.x += moveX * speed;
+      newPos.z += moveZ * speed;
+
+      const fullBlocked = this._checkCollision(newPos);
+      if (!fullBlocked) {
+        this.camera.position.x = newPos.x;
+        this.camera.position.z = newPos.z;
+      } else {
+        // Sliding: try X only
+        const xPos = this.camera.position.clone();
+        xPos.x += moveX * speed;
+        if (!this._checkCollision(xPos)) {
+          this.camera.position.x = xPos.x;
+        }
+        // Try Z only
+        const zPos = this.camera.position.clone();
+        zPos.z += moveZ * speed;
+        if (!this._checkCollision(zPos)) {
+          this.camera.position.z = zPos.z;
+        }
+      }
+
+      // Head bob
+      this.bobPhase += dt * 10;
+      this.camera.position.y = CFG.PLAYER_HEIGHT + Math.sin(this.bobPhase) * 0.04;
+
+      // Footsteps
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) {
+        this.audio.playFootstep();
+        this.stepTimer = 0.4;
+      }
+    } else {
+      // Return to normal height
+      this.camera.position.y += (CFG.PLAYER_HEIGHT - this.camera.position.y) * 0.1;
+      this.stepTimer = 0;
+    }
+  }
+
+  _updateMonsters(dt) {
+    for (const mon of this.level.monsters) {
+      if (mon.dead) {
+        if (mon.deathTimer > 0) {
+          mon.deathTimer -= dt;
+          mon.mesh.scale.y = Math.max(0, mon.deathTimer);
+          mon.mesh.position.y = -(1 - mon.deathTimer) * 0.5;
+        } else {
+          if (mon.mesh.parent) {
+            this.level.group.remove(mon.mesh);
+          }
+        }
+        continue;
+      }
+
+      const monPos = mon.mesh.position;
+      const playerPos = this.camera.position;
+      const dist = monPos.distanceTo(playerPos);
+
+      // Hit flash & recovery
+      if (mon.hitTimer > 0) {
+        mon.hitTimer -= dt;
+        // Flicker between white and red
+        const flicker = Math.sin(mon.hitTimer * 30) > 0;
+        const flashColor = flicker ? 0xffffff : 0xff0000;
+        mon.mesh.children.forEach(c => {
+          if (c.material && c.material.emissive) {
+            c.material.emissive.setHex(flashColor);
+            c.material.emissiveIntensity = flicker ? 3 : 2;
+          }
+        });
+        // Shake
+        mon.mesh.position.x += (Math.random() - 0.5) * 0.08;
+        mon.mesh.position.z += (Math.random() - 0.5) * 0.08;
+        // Scale recovery
+        mon.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+      } else {
+        // Normal state
+        mon.mesh.scale.set(1, 1, 1);
+        mon.mesh.children.forEach(c => {
+          if (c.material && c.material.emissive) {
+            c.material.emissive.setHex(0x220505);
+            c.material.emissiveIntensity = 1;
+          }
+        });
+        // Eyes stay bright red
+        if (mon.mesh.children[2]) {
+          mon.mesh.children[2].material.emissive.setHex(0xff0000);
+          mon.mesh.children[2].material.emissiveIntensity = 2;
+        }
+        if (mon.mesh.children[3]) {
+          mon.mesh.children[3].material.emissive.setHex(0xff0000);
+          mon.mesh.children[3].material.emissiveIntensity = 2;
+        }
+      }
+
+      if (dist < CFG.MONSTER_DETECT_RANGE) {
+        mon.state = 'chase';
+
+        // Move toward player
+        const toPlayer = new THREE.Vector3().subVectors(playerPos, monPos);
+        toPlayer.y = 0;
+        toPlayer.normalize();
+
+        const newMonPos = monPos.clone();
+        newMonPos.x += toPlayer.x * CFG.MONSTER_SPEED * dt;
+        newMonPos.z += toPlayer.z * CFG.MONSTER_SPEED * dt;
+
+        // Simple collision check for monster
+        const mr = 0.5;
+        const monBox = new THREE.Box3(
+          new THREE.Vector3(newMonPos.x - mr, 0, newMonPos.z - mr),
+          new THREE.Vector3(newMonPos.x + mr, 2, newMonPos.z + mr)
+        );
+        let blocked = false;
+        for (const c of this.level.colliders) {
+          if (monBox.intersectsBox(c.box)) { blocked = true; break; }
+        }
+        if (!blocked) {
+          monPos.x = newMonPos.x;
+          monPos.z = newMonPos.z;
+        }
+
+        // Face player
+        mon.mesh.lookAt(new THREE.Vector3(playerPos.x, 0, playerPos.z));
+
+        // Arm swing animation when chasing
+        const t = performance.now() / 1000;
+        if (mon.armL) mon.armL.rotation.x = Math.sin(t * 8) * 0.5;
+        if (mon.armR) mon.armR.rotation.x = Math.sin(t * 8 + Math.PI) * 0.5;
+
+        // Attack
+        if (dist < CFG.MONSTER_ATTACK_RANGE) {
+          mon.attackTimer -= dt;
+          if (mon.attackTimer <= 0) {
+            mon.attackTimer = CFG.MONSTER_ATTACK_COOLDOWN;
+            this.hp -= CFG.MONSTER_DAMAGE;
+            this._updateHP();
+            this._showDamageFlash();
+            this.audio.playHurt();
+
+            if (this.hp <= 0) {
+              this._gameOver();
+            }
+          }
+        }
+      } else {
+        mon.state = 'idle';
+        // Idle sway
+        const t = performance.now() / 1000;
+        mon.mesh.rotation.y += Math.sin(t) * 0.002;
+      }
+
+      // Growl occasionally
+      if (dist < CFG.MONSTER_DETECT_RANGE && Math.random() < 0.002) {
+        this.audio.playMonsterGrowl();
+      }
+    }
+
+    // BGM tension based on closest living monster
+    let closestDist = Infinity;
+    for (const mon of this.level.monsters) {
+      if (mon.dead) continue;
+      const d = this.camera.position.distanceTo(mon.mesh.position);
+      if (d < closestDist) closestDist = d;
+    }
+    const tension = closestDist < CFG.MONSTER_DETECT_RANGE
+      ? 1 - (closestDist / CFG.MONSTER_DETECT_RANGE)
+      : 0;
+    this.audio.setTension(tension);
+  }
+
+  _updateParticles(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vy -= 9.8 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.rotation.x += dt * 5;
+      p.mesh.rotation.z += dt * 3;
+
+      if (p.mesh.position.y < 0) {
+        p.mesh.position.y = 0;
+        p.vy = 0; p.vx *= 0.5; p.vz *= 0.5;
+      }
+
+      if (p.life <= 0) {
+        this.level.group.remove(p.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  _updateContextMessage(dt) {
+    if (this.msgTimer > 0) {
+      this.msgTimer -= dt;
+      if (this.msgTimer <= 0) {
+        this.ui.message.classList.remove('show');
+      }
+      return;
+    }
+
+    // Context-sensitive messages
+    let msg = '';
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    this.raycaster.far = CFG.INTERACT_DIST;
+
+    // Check items
+    for (const item of this.level.items) {
+      if (item.collected) continue;
+      const dist = this.camera.position.distanceTo(item.mesh.position);
+      if (dist < CFG.INTERACT_DIST) {
+        if (item.type === 'knife') msg = '[E] 뿅망치 줍기';
+        else if (item.type === 'key') msg = '[E] 열쇠 줍기';
+      }
+    }
+
+    // Check bars
+    if (!msg && this.hasKnife) {
+      for (const bar of this.level.bars) {
+        if (bar.broken) continue;
+        const ray = this.raycaster.ray;
+        if (bar.box.intersectsRay(ray)) {
+          const remaining = CFG.BAR_HITS_TO_BREAK - bar.hitCount;
+          msg = `[F] 철창 부수기 (${remaining}번 남음)`;
+        }
+      }
+    }
+
+    // Check exit door
+    if (!msg && this.level.exitDoor) {
+      const doorDist = this.camera.position.distanceTo(this.level.exitDoor.position);
+      if (doorDist < CFG.INTERACT_DIST + 1) {
+        if (this.hasKey) msg = '[E] 문 열기';
+        else msg = '🔒 잠겨 있다... 열쇠가 필요하다';
+      }
+    }
+
+    // Check stairs
+    if (!msg && this.level.stairsPos) {
+      const stairDist = this.camera.position.distanceTo(this.level.stairsPos);
+      if (stairDist < CFG.INTERACT_DIST) {
+        msg = '↑ 2층으로 가는 계단 (Stage 2 준비 중)';
+      }
+    }
+
+    if (msg) {
+      this.ui.message.textContent = msg;
+      this.ui.message.classList.add('show');
+    } else {
+      this.ui.message.classList.remove('show');
+    }
+  }
+
+  _updateKnifeSwing(dt) {
+    const rest = { x: 0, y: 0, z: -0.3 };  // resting rotation
+    const restPos = { x: 0.3, y: -0.3, z: -0.35 };  // resting position
+
+    if (this.knifeSwingTime > 0) {
+      this.knifeSwingTime -= dt;
+      const totalDur = 0.5;
+      const elapsed = totalDur - this.knifeSwingTime;
+      const progress = elapsed / totalDur; // 0 → 1
+
+      if (progress < 0.25) {
+        // Phase 1: Wind up — pull back and raise high
+        const p = progress / 0.25; // 0→1 within phase
+        const ease = p * p; // ease in
+        this.heldKnife.rotation.x = rest.x + ease * 1.8;   // tilt back
+        this.heldKnife.rotation.z = rest.z + ease * 0.4;    // slight twist
+        this.heldKnife.position.x = restPos.x + ease * 0.05;
+        this.heldKnife.position.y = restPos.y + ease * 0.2; // raise up
+        this.heldKnife.position.z = restPos.z + ease * 0.1; // pull back
+      } else if (progress < 0.5) {
+        // Phase 2: Slam down — fast forward swing
+        const p = (progress - 0.25) / 0.25;
+        const ease = 1 - (1 - p) * (1 - p); // ease out (fast start)
+        this.heldKnife.rotation.x = 1.8 - ease * 3.2;      // swing forward hard
+        this.heldKnife.rotation.z = -0.3 + 0.4 - ease * 0.6;
+        this.heldKnife.position.x = restPos.x + 0.05 - ease * 0.1;
+        this.heldKnife.position.y = restPos.y + 0.2 - ease * 0.35; // slam down
+        this.heldKnife.position.z = restPos.z + 0.1 - ease * 0.2;  // push forward
+      } else if (progress < 0.7) {
+        // Phase 3: Impact bounce — small recoil
+        const p = (progress - 0.5) / 0.2;
+        const bounce = Math.sin(p * Math.PI) * 0.3;
+        this.heldKnife.rotation.x = -1.4 + bounce;
+        this.heldKnife.rotation.z = rest.z - 0.2 + bounce * 0.2;
+        this.heldKnife.position.y = restPos.y - 0.15 + bounce * 0.08;
+        this.heldKnife.position.z = restPos.z - 0.1;
+      } else {
+        // Phase 4: Return to rest
+        const p = (progress - 0.7) / 0.3;
+        const ease = p * p;
+        this.heldKnife.rotation.x = -1.4 + ease * (rest.x + 1.4);
+        this.heldKnife.rotation.z = rest.z - 0.2 + ease * 0.2;
+        this.heldKnife.position.x = restPos.x - 0.05 + ease * 0.05;
+        this.heldKnife.position.y = restPos.y - 0.15 + ease * 0.15;
+        this.heldKnife.position.z = restPos.z - 0.1 + ease * 0.1;
+      }
+    } else {
+      // Idle: gentle bob
+      const t = performance.now() / 1000;
+      const bob = Math.sin(t * 1.5) * 0.008;
+      const sway = Math.sin(t * 1.0) * 0.01;
+      this.heldKnife.rotation.x += (rest.x - this.heldKnife.rotation.x) * 0.12;
+      this.heldKnife.rotation.z += (rest.z - this.heldKnife.rotation.z) * 0.12;
+      this.heldKnife.position.x += (restPos.x - this.heldKnife.position.x) * 0.12;
+      this.heldKnife.position.y += (restPos.y + bob - this.heldKnife.position.y) * 0.12;
+      this.heldKnife.position.z += (restPos.z + sway - this.heldKnife.position.z) * 0.12;
+    }
+  }
+
+  _updateMinimap() {
+    const canvas = this.ui.minimap;
+    const ctx = canvas.getContext('2d');
+    const W = CFG.MAZE_W, H = CFG.MAZE_H;
+    const CS = CFG.CELL_SIZE;
+    const mapWorldW = W * CS;
+    const mapWorldH = H * CS;
+
+    if (!this.level || !this.level.grid) return;
+
+    // Player world position
+    const playerWX = this.camera.position.x;
+    const playerWZ = this.camera.position.z;
+
+    // Minimap shows area around the player (zoom level in world units)
+    const viewRadius = 18; // world units visible from center
+    const scale = canvas.width / (viewRadius * 2);
+
+    // Clear
+    ctx.fillStyle = '#0a0a12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const grid = this.level.grid;
+
+    // Convert world coords to minimap pixel coords (player-centered)
+    const toMX = (wx) => (wx - playerWX + viewRadius) * scale;
+    const toMY = (wz) => (wz - playerWZ + viewRadius) * scale;
+
+    // Draw cells and walls
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const cellWX = c * CS;
+        const cellWZ = r * CS;
+
+        // Skip cells too far from player (optimization)
+        if (Math.abs(cellWX + CS / 2 - playerWX) > viewRadius + CS ||
+            Math.abs(cellWZ + CS / 2 - playerWZ) > viewRadius + CS) continue;
+
+        const sx = toMX(cellWX);
+        const sy = toMY(cellWZ);
+        const sw = CS * scale;
+        const sh = CS * scale;
+
+        // Cell floor
+        ctx.fillStyle = '#1a1a2a';
+        ctx.fillRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+        // Walls
+        const cell = grid[r][c];
+        ctx.strokeStyle = '#8888aa';
+        ctx.lineWidth = 2;
+
+        if (cell.n) { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + sw, sy); ctx.stroke(); }
+        if (cell.s) { ctx.beginPath(); ctx.moveTo(sx, sy + sh); ctx.lineTo(sx + sw, sy + sh); ctx.stroke(); }
+        if (cell.w) { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx, sy + sh); ctx.stroke(); }
+        if (cell.e) { ctx.beginPath(); ctx.moveTo(sx + sw, sy); ctx.lineTo(sx + sw, sy + sh); ctx.stroke(); }
+      }
+    }
+
+    // Outer boundary
+    ctx.strokeStyle = '#8888aa';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(toMX(0), toMY(0), mapWorldW * scale, mapWorldH * scale);
+
+    // Key position (if not collected)
+    for (const item of this.level.items) {
+      if (item.collected) continue;
+      if (item.type === 'key') {
+        const kx = toMX(item.mesh.position.x);
+        const ky = toMY(item.mesh.position.z);
+        ctx.fillStyle = 'rgba(255, 215, 0, 0.3)';
+        ctx.beginPath(); ctx.arc(kx, ky, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd700';
+        ctx.beginPath(); ctx.arc(kx, ky, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Exit door
+    if (this.level.exitDoor) {
+      const ex = toMX(this.level.exitDoor.position.x);
+      const ey = toMY(this.level.exitDoor.position.z);
+      const doorColor = this.level.exitDoor.locked ? '#ff4444' : '#44ff44';
+      ctx.fillStyle = this.level.exitDoor.locked ? 'rgba(255,68,68,0.3)' : 'rgba(68,255,68,0.3)';
+      ctx.beginPath(); ctx.arc(ex, ey, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = doorColor;
+      ctx.fillRect(ex - 4, ey - 4, 8, 8);
+    }
+
+    // Monsters
+    for (const mon of this.level.monsters) {
+      if (mon.dead) continue;
+      const mx = toMX(mon.mesh.position.x);
+      const my = toMY(mon.mesh.position.z);
+      ctx.fillStyle = 'rgba(255, 0, 0, 0.25)';
+      ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff3333';
+      ctx.beginPath(); ctx.arc(mx, my, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Player (always at center)
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    // Player glow
+    ctx.fillStyle = 'rgba(68, 255, 68, 0.15)';
+    ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.fill();
+
+    // Player direction cone
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    ctx.fillStyle = 'rgba(255, 255, 200, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const coneLen = 40;
+    const coneAngle = 0.4;
+    ctx.lineTo(cx + (dir.x * Math.cos(coneAngle) - dir.z * Math.sin(coneAngle)) * coneLen,
+               cy + (dir.z * Math.cos(coneAngle) + dir.x * Math.sin(coneAngle)) * coneLen);
+    ctx.lineTo(cx + (dir.x * Math.cos(-coneAngle) - dir.z * Math.sin(-coneAngle)) * coneLen,
+               cy + (dir.z * Math.cos(-coneAngle) + dir.x * Math.sin(-coneAngle)) * coneLen);
+    ctx.closePath();
+    ctx.fill();
+
+    // Player dot
+    ctx.fillStyle = '#44ff44';
+    ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+
+    // Direction line
+    ctx.strokeStyle = '#44ff44';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + dir.x * 12, cy + dir.z * 12);
+    ctx.stroke();
+  }
+
+  _animateItems(t) {
+    for (const item of this.level.items) {
+      if (item.collected) continue;
+      if (item.mesh.userData.animate) {
+        item.mesh.userData.animate(t);
+      }
+    }
+    // Stairs arrow
+    if (this.level.stairsArrow && this.level.stairsArrow.userData.animate) {
+      this.level.stairsArrow.userData.animate(t);
+    }
+  }
+
+  update() {
+    const rawDt = this.clock.getDelta();
+    if (!this.playing || this.gameover || !this.level) return;
+
+    // Clamp delta: skip huge gaps (e.g. after pause/resume or tab switch)
+    const dt = Math.min(rawDt, 0.05);
+    if (dt <= 0) return;
+    const t = performance.now() / 1000;
+
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+
+    const safeCall = (fn) => { try { fn(); } catch(e) { console.error(e); } };
+
+    safeCall(() => this._movePlayer(dt));
+    safeCall(() => this._updateFlashlight());
+    safeCall(() => this._updateMonsters(dt));
+    safeCall(() => this._updateParticles(dt));
+    safeCall(() => this._updateKnifeSwing(dt));
+    safeCall(() => this._updateContextMessage(dt));
+    safeCall(() => this._animateItems(t));
+    safeCall(() => this._updateMinimap());
+  }
+
+  render() {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  loop() {
+    requestAnimationFrame(() => this.loop());
+    this.update();
+    this.render();
+  }
+
+  start() {
+    this.clock.start();
+    this.loop();
+  }
+}
+
+// ==================== BOOTSTRAP ====================
+const game = new Game();
+game.start();
+
+// Expose game for debugging - dispatch custom event with game ref
+window.dispatchEvent(new CustomEvent('game-ready', { detail: game }));
+
+</script>
+</body>
+</html>
