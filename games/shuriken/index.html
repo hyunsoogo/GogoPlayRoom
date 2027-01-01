@@ -15,6 +15,9 @@
   #card strong { display: block; font-size: 66px; letter-spacing: 5px; margin: 4px 0 8px; }
   #card i { display: block; height: 2px; background: linear-gradient(90deg, transparent, #ffd682, transparent); }
   #card.go { animation: card 4s ease both; }
+  #flash { position: fixed; inset: 0; background: radial-gradient(circle at 42% 50%, #fff, #ffe9a8); opacity: 0; pointer-events: none; }
+  #flash.go { animation: flash 0.9s ease-out; }
+  @keyframes flash { 0% { opacity: .95; } 100% { opacity: 0; } }
   @keyframes card { 0% { opacity: 0; letter-spacing: 12px; } 18%, 72% { opacity: 1; letter-spacing: 0; } 100% { opacity: 0; } }
   #status { position: fixed; left: 16px; top: 16px; width: 290px; padding: 12px 14px; pointer-events: none; }
   #chapter { font-size: 21px; font-weight: 800; color: #ffe07a; }
@@ -73,8 +76,9 @@
     <button id="summon"></button>
     <button id="mergeAll">모두 합체 (R)</button>
   </div>
-  <div id="keys" class="plate"><b>WASD</b> 이동 · <b>← →</b> 시점 회전 · <b>클릭 / F</b> 표창 던지기 · <b>스페이스</b> 점프(두 번: 공중제비) · <b>A·D 톡톡</b> 스텝 · <b>W·S 톡톡</b> 구르기 · <b>E</b> 소환 · <b>R</b> 합체</div>
+  <div id="keys" class="plate"><b>방향키</b> 이동 · <b>A D</b> 시점 회전 · <b>클릭 / F</b> 표창 던지기 · <b>스페이스</b> 점프(두 번: 공중제비) · <b>← → 톡톡</b> 스텝 · <b>↑ ↓ 톡톡</b> 구르기 · <b>E</b> 소환 · <b>R</b> 합체</div>
   <div id="msg" class="plate"></div>
+  <div id="flash"></div>
   <div id="card"><small></small><strong></strong><i></i></div>
 </div>
 <img id="ghost" alt="">
@@ -94,7 +98,10 @@
 <script>
 // ===== 밸런스 설정 =====
 const LEVELS_PER_CHAPTER = 6, LAST_CHAPTER = 7, SLOTS = 20, EQUIP = 3;
-const MAX_ENEMIES = 9, BOSS_EVERY = 15;
+const MAX_ENEMIES = 10, BOSS_EVERY = 15;
+const STAR_RANGE = 17, STAR_SPEED = 40;                         // 내 표창 사정거리와 속도
+const ENEMY_HP = 42, ENEMY_DMG = 11, ENEMY_SPEED = 5.4, BOSS_HP = 13, BOSS_DMG = 23;
+const THROWER_RATE = (ch) => 0.2 + ch * 0.04, SHOT_RANGE = 15, SHOT_SPEED = 13;    // 표창을 던지는 적의 비율, 적 표창 사정거리와 속도
 const DMG_GROWTH = 1.35, CHAPTER_HP = Math.pow(DMG_GROWTH, LEVELS_PER_CHAPTER), CHAPTER_MONEY = 6;
 const ARENA = 46, PLAYER_SPEED = 9.5, THROW_GAP = 0.38;
 const SAVE_KEY = 'shuriken-sim-save';
@@ -133,8 +140,9 @@ const CHAPTERS = [
 let chapter, money, slots, summons, gateOpen, cleared, muted = false;
 let state = 'title', hp = 100, hurtTimer = 0, sinceHit = 9, time = 0, kills = 0, throwCd = 0, spawnCd = 0;
 let yaw = 0, pitch = 0.3, throwing = false, rotating = false;
-let enemies = [], stars = [], coins = [], puffs = [], labels = [], obstacles = [];
+let enemies = [], shots = [], stars = [], coins = [], puffs = [], labels = [], obstacles = [];
 let pick = null, msgTimer = 0, shakeCam = 0;
+let cine = 0, gateGlow = 0, fireworks = 0;   // 문이 열리는 장면의 남은 시간, 문이 빛나는 정도, 불꽃놀이 남은 시간
 let rain = 0, rainTick = 0, bonus = 0;   // 챕터를 끝내면 내리는 돈비. bonus는 아직 줍지 않은 금액
 const keys = {}, cursor = { x: 0, y: 0, used: false };
 const player = { x: 0, z: 34, y: 0, vy: 0, face: Math.PI, walk: 0, swing: 0, act: null, actCd: 0, jumps: 0, flip: 0, flipDir: 1, land: 0, throws: 0 };
@@ -164,10 +172,10 @@ function newGame() {
 }
 
 // ===== 소리 =====
-let ac = null, bgmStep = 0;
+let ac = null, out = null, noiseBuf = null, bgmStep = 0;
 function audioOn() {
   try {
-    if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); setInterval(bgmTick, 230); }
+    if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createDynamicsCompressor(); out.connect(ac.destination); setInterval(bgmTick, 230); }
     if (ac.state === 'suspended') ac.resume();
   } catch (_) { ac = null; }
 }
@@ -176,7 +184,48 @@ function tone(f, dur, type = 'square', vol = 0.05, to = f, delay = 0) {
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+  o.connect(g); g.connect(out); o.start(t); o.stop(t + dur);
+}
+// 쇳소리, 바람, 폭발에 쓰는 잡음. 필터 주파수가 f에서 to로 움직인다.
+function noise(dur, type, f, to, vol, q = 1, delay = 0) {
+  if (!ac || muted) return;
+  if (!noiseBuf) { noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const t = ac.currentTime + delay, n = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain();
+  n.buffer = noiseBuf; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  n.connect(b); b.connect(g); g.connect(out); n.start(t, Math.random() * 0.4); n.stop(t + dur);
+}
+// 표창 재질별 소리. p(0~5)가 클수록 크고 길고 묵직하다.
+const PENTA = [587, 659, 784, 880, 1047, 1175];
+const TOSS = [
+  () => noise(0.14, 'bandpass', 500, 1300, 0.12, 1.5),                                                                   // 나무: 휙
+  () => { noise(0.18, 'highpass', 3500, 8000, 0.06); tone(2600, 0.14, 'triangle', 0.018, 3600); },                       // 강철: 챙
+  () => { noise(0.13, 'bandpass', 1500, 3200, 0.07, 2); tone(1760, 0.2, 'sine', 0.035, 2093); },                         // 황금: 딩
+  () => { noise(0.24, 'highpass', 7000, 3000, 0.045); tone(3100, 0.18, 'sine', 0.022, 2300); },                          // 얼음: 사르르
+  (p) => { noise(0.24, 'bandpass', 900, 2200, 0.07, 1); tone(PENTA[p], 0.22, 'triangle', 0.045); },                      // 벚꽃: 가야금 한 음
+  () => { noise(0.3, 'lowpass', 400, 1800, 0.16); tone(150, 0.24, 'sawtooth', 0.025, 260); },                            // 용암: 화르르
+  () => { tone(320, 0.26, 'sine', 0.05, 1500); tone(326, 0.3, 'sawtooth', 0.012, 1540, 0.03); },                         // 은하: 뿌웅
+];
+const IMPACT = [
+  (v, l) => { tone(430, 0.09 * l, 'sine', 0.13 * v, 210); noise(0.05, 'bandpass', 1100, 700, 0.14 * v, 3); },
+  (v, l) => { [2093, 3150, 4410, 5570].forEach((f, i) => tone(f, (0.3 - i * 0.05) * l, i % 2 ? 'sine' : 'triangle', 0.032 * v)); noise(0.06, 'highpass', 5000, 7000, 0.1 * v); },
+  (v, l) => { [1319, 1976, 2637].forEach((f, i) => tone(f, 0.4 * l, 'sine', 0.05 * v, f, i * 0.05)); tone(220, 0.1, 'triangle', 0.07 * v, 110); },
+  (v, l) => { noise(0.22 * l, 'highpass', 3000, 8000, 0.1 * v); for (let i = 0; i < 5; i++) tone(2400 + Math.random() * 2600, 0.13 * l, 'sine', 0.03 * v, 2000, i * 0.03); },
+  (v, l, p) => { [0, 2, 4].forEach((k, i) => tone(PENTA[(p + k) % 6], 0.34 * l, 'triangle', 0.055 * v, PENTA[(p + k) % 6], i * 0.06)); noise(0.35 * l, 'bandpass', 2500, 700, 0.07 * v, 1); },
+  (v, l) => { noise(0.45 * l, 'lowpass', 1500, 70, 0.34 * v); tone(130, 0.38 * l, 'sine', 0.17 * v, 34); },
+  (v, l) => { tone(1500, 0.2, 'sawtooth', 0.022 * v, 90); tone(90, 0.5 * l, 'sine', 0.15 * v, 36, 0.08); [880, 1319, 1760, 2637].forEach((f, i) => tone(f, 0.3 * l, 'sine', 0.032 * v, f * 1.02, 0.1 + i * 0.07)); noise(0.4 * l, 'bandpass', 400, 4200, 0.06 * v, 2, 0.06); },
+];
+const lastHit = Array(7).fill(0);
+function impactSound(lv) {
+  const t = tierOf(lv), p = (lv - 1) % LEVELS_PER_CHAPTER, now = performance.now(); if (now - lastHit[t] < 55) return; lastHit[t] = now;   // 세 개가 동시에 맞아도 한 번만
+  IMPACT[t](0.65 + p * 0.13, 0.85 + p * 0.13, p);
+  if (p >= 3) tone(105 - p * 6, 0.16 + p * 0.03, 'sine', 0.05 + p * 0.018, 36);
+  if (p === 5) noise(0.3, 'lowpass', 900, 90, 0.16);
+}
+// 합체: 재질의 타격음 위에 레벨이 오를수록 높아지는 화음
+function mergeSound(lv) {
+  const p = (lv - 1) % LEVELS_PER_CHAPTER, t = tierOf(lv), f = PENTA[p], w = ['triangle', 'square', 'sine', 'sine', 'triangle', 'sawtooth', 'sawtooth'][t], v = w === 'sine' || w === 'triangle' ? 0.08 : 0.03;
+  [1, 1.25, 1.5, 2].slice(0, 2 + Math.ceil(p / 2)).forEach((k, i) => tone(f * k, 0.24 + p * 0.03, w, v, f * k, i * 0.07)); IMPACT[t](0.5, 1, p);
 }
 const TUNE = [587, 0, 622, 784, 0, 880, 784, 0, 622, 0, 587, 466, 0, 440, 466, 587, 784, 0, 880, 932, 0, 880, 784, 622, 587, 0, 622, 587, 466, 0, 440, 0];
 function bgmTick() {
@@ -187,11 +236,16 @@ function bgmTick() {
   if (i % 4 === 2) tone(95, 0.08, 'triangle', 0.09, 50);
 }
 const sfx = {
-  dash: () => tone(760, 0.16, 'sawtooth', 0.03, 150), flip: () => tone(380, 0.28, 'sine', 0.06, 980),
-  toss: () => tone(900, 0.13, 'triangle', 0.05, 1900), hit: () => tone(260, 0.08, 'square', 0.04, 120),
+  // 대장 돌진 / 좌우 스텝: 짧게 가르는 바람과 발 디딤 / 구르기: 옷자락, 땅에 닿는 소리 두 번, 일어서는 바람
+  dash: () => { noise(0.4, 'bandpass', 300, 1500, 0.2, 1); tone(120, 0.35, 'sawtooth', 0.04, 260); },
+  step: () => { noise(0.17, 'bandpass', 1100, 4200, 0.26, 1.2); tone(520, 0.13, 'sine', 0.05, 1150); noise(0.06, 'lowpass', 700, 200, 0.3, 1, 0.2); tone(130, 0.07, 'sine', 0.11, 65, 0.2); },
+  roll: (back) => { noise(0.3, 'bandpass', back ? 1700 : 700, back ? 600 : 1700, 0.2, 1); [0.11, 0.25].forEach((t, i) => { noise(0.1, 'lowpass', 520, 140, 0.42 - i * 0.12, 1, t); tone(115 - i * 15, 0.1, 'sine', 0.14, 50, t); }); noise(0.13, 'bandpass', 1300, 3200, 0.13, 1.3, 0.38); },
+  jump: () => { noise(0.16, 'bandpass', 600, 2400, 0.13, 1); tone(280, 0.16, 'sine', 0.06, 620); }, land: () => { noise(0.1, 'lowpass', 600, 150, 0.32); tone(105, 0.09, 'sine', 0.11, 50); },
+  flip: () => { noise(0.2, 'bandpass', 900, 3400, 0.18, 1.2); noise(0.2, 'bandpass', 1100, 3900, 0.14, 1.2, 0.2); tone(380, 0.28, 'sine', 0.05, 980); },
+  toss: () => TOSS[0](0), hit: impactSound,
   dead: () => tone(420, 0.22, 'sawtooth', 0.04, 70), coin: () => { tone(1100, 0.07, 'square', 0.025); tone(1480, 0.12, 'square', 0.025, 1480, 0.06); },
   summon: () => tone(500, 0.16, 'square', 0.04, 900), no: () => tone(170, 0.16, 'square', 0.04, 110), hurt: () => tone(200, 0.22, 'sawtooth', 0.07, 80),
-  merge: (l) => { const f = 440 + (l % 6) * 70; tone(f, 0.12); tone(f * 1.5, 0.2, 'square', 0.05, f * 1.5, 0.09); },
+  merge: mergeSound,
   win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.3, 'square', 0.05, f, i * 0.1)),
 };
 
@@ -705,11 +759,39 @@ function liquidMaterial(kind, c) {
         c = mix(c, fc, smoothstep(fr.x, fr.y, length(cameraPosition - w))); gl_FragColor = vec4(c, 1.); }`,
   });
 }
+// 열린 문의 빛기둥, 땅에 퍼지는 고리, 솟아오르는 불빛, 주인공 발밑에서 문까지 이어지는 빛길
+const gateLight = new THREE.PointLight(0xffffff, 0, 34, 1.6); scene.add(gateLight);
+const BEAM = ['#ffc62e', '#18c8ff', '#ff9a1e', '#35d8ff', '#ffc62e', '#ffc62e', '#ffd23a'];
+function gateEffects(own) {
+  const col = srgb(BEAM[chapter - 1]), basic = (k, o = {}) => new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(k), transparent: true, opacity: 0, depthWrite: false, fog: false, side: THREE.DoubleSide, ...o });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 120, 40, 1, true), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: clock, on: { value: 0 }, c: { value: col } },
+    vertexShader: 'varying vec2 q; varying vec3 n, v; void main(){ q = uv; vec4 p = modelViewMatrix * vec4(position, 1.); n = normalize(normalMatrix * normal); v = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+    fragmentShader: 'varying vec2 q; varying vec3 n, v; uniform float t, on; uniform vec3 c;' + NOISE + 'void main(){ float e = pow(abs(dot(normalize(n), normalize(v))), 1.6), a = fbm(vec2(q.x * 14., q.y * 16. - t * 2.2)), k = e * (.35 + .9 * a) * smoothstep(1., .25, q.y); gl_FragColor = vec4(mix(c * 2.2, vec3(3.2), e * e * .55), clamp(k * on, 0., .92)); }' }));
+  beam.userData.own = true; beam.position.y = 60; beam.visible = false; gate.add(beam);
+  const rings = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 64), basic(2.4)); m.userData.own = true; m.rotation.x = -PI / 2; m.position.y = 0.14; m.visible = false; gate.add(m); return m; });
+  const wave = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 80), basic(3.2)); wave.userData.own = true; wave.rotation.x = -PI / 2; wave.position.y = 0.2; wave.visible = false; gate.add(wave);
+  const dots = (n, size) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3)); const p = own(new THREE.Points(g, new THREE.PointsMaterial({ map: softTex, color: col.clone().multiplyScalar(3.4), size, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))); p.frustumCulled = false; p.visible = false; return p; };
+  return { beam, rings, waveMesh: wave, sparks: dots(170, 0.42), guide: dots(54, 0.62), col };
+}
+function updateGate(dt) {
+  const u = gate.userData; if (gateOpen && cine <= CINE_BURST) gateGlow = Math.min(1, gateGlow + dt * 1.8);
+  const on = gateGlow, open = on > 0; u.swirl.rotation.z += dt * (open ? 3.4 : cine > 0 ? 14 : 0.3); u.disc.material.uniforms.on.value = on;
+  for (const m of [u.beam, u.sparks, u.guide, ...u.rings]) m.visible = open;
+  gateLight.position.set(GATE.x, 4, GATE.z + 2.5); gateLight.color.copy(u.col); gateLight.intensity = on * (5 + Math.sin(time * 6));
+  u.waveMesh.visible = u.wave > 0; if (u.wave > 0) { u.wave -= dt * 0.8; u.waveMesh.scale.setScalar(2 + (1 - u.wave) * 34); u.waveMesh.material.opacity = Math.max(0, u.wave); }
+  if (!open) return;
+  const pop = 1 + Math.sin(on * PI) * 0.9; u.beam.scale.set(2.7 * on * pop, 1, 2.7 * on * pop); u.beam.material.uniforms.on.value = on;
+  u.rings.forEach((m, i) => { const k = (time * 0.45 + i / 3) % 1; m.scale.setScalar(2.5 + k * 9); m.material.opacity = (1 - k) * 0.85 * on; });
+  const p = u.sparks.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const k = (time * (0.12 + i % 7 * 0.02) + i * 0.618) % 1, a = i * 2.4 + time * 1.6 + k * 5, r = 3.4 + Math.sin(i * 7) * 1.1 - k * 1.6; p.setXYZ(i, GATE.x + Math.cos(a) * r, k * 17, GATE.z + Math.sin(a) * r); } p.needsUpdate = true;
+  const g = u.guide.geometry.attributes.position, dx = GATE.x - player.x, dz = GATE.z - player.z, d = Math.hypot(dx, dz) || 1; u.guide.visible = cine <= 0 && d > 5;
+  for (let i = 0; i < g.count; i++) { const k = (i / g.count + time * 7 / d) % 1, w = Math.sin(k * PI) * Math.sin(i * 1.7 + time * 2) * 0.35; g.setXYZ(i, player.x + dx * k - dz / d * w, 0.35 + Math.sin(k * 30 - time * 6) * 0.12, player.z + dz * k + dx / d * w); } g.needsUpdate = true;
+}
 function buildChapter() {
   const c = CHAPTERS[chapter - 1], L = LANDS[chapter - 1], rnd = rng(chapter * 7919);
   if (world) { scene.remove(world); world.traverse(o => { if (o.userData.own) { o.geometry.dispose(); if (o.material.map && o.material.map !== softTex) o.material.map.dispose(); o.material.dispose(); } if (o.isInstancedMesh) o.dispose(); }); }
-  for (const list of [enemies, stars, coins, puffs]) list.forEach(o => scene.remove(o.mesh));
-  enemies = []; stars = []; coins = []; puffs = []; labels = []; obstacles = []; kills = 0; spawnCd = 0; rain = 0;
+  for (const list of [enemies, shots, stars, coins, puffs]) list.forEach(o => { scene.remove(o.mesh); if (o.streak) scene.remove(o.streak); });
+  enemies = []; shots = []; stars = []; coins = []; cine = 0; gateGlow = gateOpen ? 1 : 0; fireworks = 0; puffs = []; labels = []; obstacles = []; kills = 0; spawnCd = 0; rain = 0;
   world = new THREE.Group(); scene.add(world);
   const own = (m) => { m.userData.own = true; world.add(m); return m; };
   sunDir.set(...L.sun).normalize();
@@ -765,7 +847,7 @@ function buildChapter() {
   };
   const row = (x, step, r, s = 1) => { const out = []; for (let z = -30; z <= 24; z += step) for (const k of [-1, 1]) { out.push({ x: k * x, z, a: k > 0 ? -1.57 : 1.57, s }); obstacles.push({ x: k * x, z, r, c: r }); } return out; };
   const around = (n, r0, r1, s0, s1, y = 0) => Array.from({ length: n }, () => { const a = rnd() * 6.283, d = r0 + rnd() * (r1 - r0), x = Math.cos(a) * d, z = Math.sin(a) * d; return { x, z, y: L.h && !island ? L.h(x, z, d) - 0.3 : y, a: rnd() * 6, s: s0 + rnd() * s1 }; });
-  const pool = (kind, list, r) => list.forEach(q => { const m = own(new THREE.Mesh(new THREE.CircleGeometry(r * q.s, 40), liquidMaterial(kind, c))); m.rotation.x = -Math.PI / 2; m.position.set(q.x, 0.06, q.z); });
+  const pool = (kind, list, r) => list.forEach(q => { obstacles.forEach(o => { if (o.x === q.x && o.z === q.z) o.flat = true; }); const m = own(new THREE.Mesh(new THREE.CircleGeometry(r * q.s, 40), liquidMaterial(kind, c))); m.rotation.x = -Math.PI / 2; m.position.set(q.x, 0.06, q.z); });
   const one = (x, z, s, a = 0, y = 0) => [{ x, z, y, s, a }];
   const E0 = [0, 0, 0], lampGlow = [];
   const lantern = [['taper', '#8d949e', [0, 0.5, 0], [0.5, 1, 0.5]], ['rbox', '#a7aeb8', [0, 1.1, 0], [0.9, 0.2, 0.9]], ['rbox', '#ffdf7a', [0, 1.5, 0], [0.5, 0.6, 0.5], E0, '#ff9a1e'], ['pyramid', '#6d747e', [0, 2.05, 0], [1.1, 0.5, 1.1], [0, 0.785, 0]]];
@@ -831,7 +913,7 @@ function buildChapter() {
   const disc = new THREE.Mesh(G.disc.clone(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: clock, on: { value: 0 } }, vertexShader: 'varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
     fragmentShader: 'varying vec2 p; uniform float t, on;' + NOISE + 'void main(){ float r = length(p), a = atan(p.y, p.x), n = fbm(vec2(a * 1.6 + r * 5. - t * 1.4, r * 4. - t * .7)); vec3 c = mix(vec3(.04, .07, .13), mix(vec3(.05, .9, .45), vec3(.5, 1.6, 1.9), n) * (.5 + 1.8 * smoothstep(.45, .85, n)), on); gl_FragColor = vec4(c, (.72 + .28 * on) * smoothstep(1., .86, r)); }' }));
   disc.userData.own = true; disc.position.y = 2.6; disc.scale.setScalar(2.45); gate.add(disc);
-  const swirl = starMesh(needLevel(chapter), 1.7); swirl.position.set(0, 2.6, 0.15); gate.add(swirl); gate.userData = { disc, swirl };
+  const swirl = starMesh(needLevel(chapter), 1.7); swirl.position.set(0, 2.6, 0.15); gate.add(swirl); gate.userData = { disc, swirl, wave: 0, ...gateEffects(own) };
   obstacles.push({ x: -3.1, z: GATE.z, r: 0.6, c: 0 }, { x: 3.1, z: GATE.z, r: 0.6, c: 0 });
 
   // 꽃잎, 눈, 불씨, 반딧불
@@ -846,11 +928,38 @@ function buildChapter() {
 
 // ===== 표창 소환과 합체 =====
 function say(t, sec = 2.4) { $('msg').textContent = t; $('msg').classList.add('show'); msgTimer = sec; }
-function chapterCard() { const c = $('card'); c.children[0].textContent = `CHAPTER ${chapter}`; c.children[1].textContent = CHAPTERS[chapter - 1].name; c.classList.remove('go'); void c.offsetWidth; c.classList.add('go'); }
+function chapterCard() { bigCard(`CHAPTER ${chapter}`, CHAPTERS[chapter - 1].name); }
+function bigCard(a, b) { const c = $('card'); c.children[0].textContent = a; c.children[1].textContent = b; c.classList.remove('go'); void c.offsetWidth; c.classList.add('go'); }
+const CINE = 3.8, CINE_BURST = 2.7;   // 카메라가 문으로 날아가고, 남은 시간이 CINE_BURST일 때 문이 터지듯 열린다
+function updateCine(dt) {
+  const before = cine; cine = Math.max(0, cine - dt); time += dt; shakeCam = Math.max(0, shakeCam - dt * 0.9);
+  if (before > CINE_BURST && cine <= CINE_BURST) {
+    shakeCam = 1.1; sfx.win(); tone(60, 0.9, 'sawtooth', 0.12, 30); gate.userData.wave = 1;
+    $('flash').classList.remove('go'); void $('flash').offsetWidth; $('flash').classList.add('go');
+    bigCard(`CHAPTER ${chapter} CLEAR`, '문이 열렸다!');
+    for (let i = 0; i < 3; i++) firework(GATE.x + (i - 1) * 7, 11 + i % 2 * 3, GATE.z - 3);
+  } else if (before > CINE_BURST && Math.random() < dt * 30) puff(GATE.x + (Math.random() - 0.5) * 6, 0.3, GATE.z + 0.5, '#ffb03a', 1, 0.8);
+  updateFireworks(dt); updateFx(dt);
+  if (before > 0 && cine === 0) say(chapter < LAST_CHAPTER ? '하늘에서 돈이 쏟아진다! 다 주우면 빛기둥으로 가세요' : '전설의 표창 완성! 하늘에서 돈이 쏟아진다!', 5);
+}
+const FIRE = ['#ffd23a', '#ff4a8a', '#4ad8ff', '#7dff6a', '#c77bff'];
+function firework(x, y, z) {
+  const color = FIRE[Math.floor(Math.random() * FIRE.length)]; tone(180, 0.35, 'triangle', 0.04, 50);
+  for (let i = 0; i < 34 && puffs.length < 320; i++) {
+    const mesh = new THREE.Sprite(glowMat(color)); mesh.position.set(x, y, z); scene.add(mesh);
+    const a = Math.random() * TAU, c = Math.random() * 2 - 1, k = Math.sqrt(1 - c * c), v = 6 + Math.random() * 1.5; puffs.push({ mesh, vx: Math.cos(a) * k * v, vy: c * v + 1.5, vz: Math.sin(a) * k * v, t: 0.9 + Math.random() * 0.4, s: 0.75 });
+  }
+}
+function updateFireworks(dt) {
+  if (fireworks <= 0 || cine > CINE_BURST) return;
+  const a = Math.floor(fireworks / 0.55); fireworks -= dt;
+  if (Math.floor(fireworks / 0.55) !== a) firework(GATE.x + (Math.random() - 0.5) * 22, 10 + Math.random() * 7, GATE.z - 4 + Math.random() * 6);
+}
 function checkGate() {
   if (!gateOpen && bestLevel() >= needLevel(chapter)) {
-    gateOpen = true; sfx.win(); startRain();
-    say(chapter < LAST_CHAPTER ? '챕터 완료! 하늘에서 돈이 쏟아진다!' : '전설의 표창 완성! 하늘에서 돈이 쏟아진다!', 5);
+    gateOpen = true; gateGlow = 0; startRain(); cine = CINE; fireworks = 14; release();
+    tone(70, 1.1, 'sawtooth', 0.09, 190);
+    shots.forEach(q => scene.remove(q.mesh)); shots = [];
   }
 }
 // 다음 챕터 첫 소환 5번쯤의 돈을 하늘에서 뿌린다. 못 주운 돈은 문에 들어갈 때 받는다.
@@ -880,7 +989,7 @@ function summon() {
 function merge(a, b) {
   if (a === b || !slots[a] || slots[a] !== slots[b]) return false;
   if (slots[a] >= MAX_LEVEL) { say('이미 가장 강한 표창이에요!'); return false; }
-  slots[b]++; slots[a] = null;
+  const top = bestLevel(); slots[b]++; slots[a] = null; mergeFx(slots[b], slots[b] > top);
   sfx.merge(slots[b]); ui(); popSlot(b); checkGate(); save();
   return true;
 }
@@ -907,9 +1016,57 @@ function spawnEnemy(boss = false) {
     const y = foe.head === 'kabuto' ? 0.34 : 0.24; add('torus', [0, y, 0], [0.2, 0.2, 0.35], [PI / 2, 0, 0]); add('thin', [0, y + 0.05, 0], [0.2, 0.2, 0.5], [PI / 2, 0, 0]);
     for (let i = 0; i < 7; i++) { const a = i * TAU / 7; add('finger', [Math.sin(a) * 0.2, y + 0.02, Math.cos(a) * 0.2], [0.06, 0.18, 0.04], [PI + Math.cos(a) * -0.15, 0, 0]); add('ball', [Math.sin(a) * 0.2, y + 0.21, Math.cos(a) * 0.2], [0.022, 0.022, 0.022], [0, 0, 0], cm('#ff3a4a', 'glow')); }
   }
-  const max = 30 * Math.pow(CHAPTER_HP, chapter - 1) * (boss ? 8 : 1);
+  const thrower = !boss && Math.random() < THROWER_RATE(chapter);
+  if (boss || thrower) { const w = starMesh(1, boss ? 0.34 : 0.42); w.material = shotMat; w.position.set(0, -0.5, 0.1); w.rotation.y = PI / 2; mesh.userData.f1.add(w); }
+  const aura = new THREE.Sprite(glowMat('#ff2a1a')); aura.position.set(0, 2.5, 0.3); aura.visible = false; mesh.add(aura);
+  // 내 표창이 좋아지면 적도 조금씩 튼튼해진다
+  const grow = Math.pow(DMG_GROWTH, 0.5 * Math.max(0, Math.min(5, bestLevel() - baseLevel(chapter))));
+  const max = ENEMY_HP * grow * Math.pow(CHAPTER_HP, chapter - 1) * (boss ? BOSS_HP : 1);
   scene.add(mesh);
-  enemies.push({ mesh, x, z, hp: max, max, boss, size, r: 0.7 * size, h: 2.5 * size, face: 0, walk: Math.random() * 6, wander: Math.random() * 6, turn: 0, angry: boss, cd: 1, swing: 0, squash: 0, born: 0 });
+  enemies.push({ mesh, x, z, hp: max, max, boss, size, r: 0.7 * size, h: 2.5 * size, face: 0, walk: Math.random() * 6, wander: Math.random() * 6, turn: 0, angry: boss, thrower, aura, skillCd: boss ? 2 : 1 + Math.random() * 1.5, skill: null, wind: 0, dash: 0, skills: 0, moving: true, cd: 1, swing: 0, squash: 0, born: 0 });
+}
+// 적이 던지는 붉은 표창. 스텝이나 구르기, 점프로 피하고 나무나 바위 뒤에 숨을 수 있다.
+const shotMat = new THREE.MeshStandardMaterial({ color: srgb('#ff3a2a'), emissive: srgb('#ff2a12'), emissiveIntensity: 2.6, roughness: 0.4, flatShading: true });
+function enemyShot(e, a) {
+  const size = e.boss ? 0.95 : 0.6, mesh = starMesh(2, size); mesh.material = shotMat; mesh.rotation.set(PI / 2, 0, 0); scene.add(mesh);
+  shots.push({ mesh, x: e.x + Math.sin(a) * e.r, y: 1.3, z: e.z + Math.cos(a) * e.r, dx: Math.sin(a), dz: Math.cos(a), t: (e.boss ? 1.3 : 1) * SHOT_RANGE / SHOT_SPEED, r: size * 0.7, dmg: e.boss ? BOSS_DMG * 0.6 : ENEMY_DMG, trail: 0 });
+}
+function hurtPlayer(d) {
+  if (player.act) return;
+  hp -= d; sinceHit = 0; hurtTimer = 0.35; shakeCam = Math.max(shakeCam, 0.35); sfx.hurt();
+}
+// 표창 던지는 적과 대장의 기술. 쓰기 전에 붉게 빛나므로 보고 피할 수 있다.
+function enemySkill(e, d, dt) {
+  const rage = e.boss && e.hp < e.max / 2;
+  if (e.wind > 0) {
+    e.wind -= dt; e.aura.visible = true; e.aura.scale.setScalar(1.2 + Math.sin(time * 30) * 0.3 + (e.boss ? 0.2 : 0.3));
+    if (e.wind > 0) return true;
+    e.aura.visible = false; const a = Math.atan2(player.x - e.x, player.z - e.z);
+    if (e.skill === 'dash') { e.dash = 0.65; e.dashA = a; e.face = a; e.hitDash = false; sfx.dash(); }
+    else { const n = e.boss ? (rage ? 7 : 5) : 1; for (let i = 0; i < n; i++) enemyShot(e, a + (i - (n - 1) / 2) * 0.24); e.swing = 1; sfx.toss(); }
+    return true;
+  }
+  if (e.dash > 0) {
+    e.dash -= dt; e.x += Math.sin(e.dashA) * 15 * dt; e.z += Math.cos(e.dashA) * 15 * dt; e.walk += dt * 22; collide(e, e.r * 0.7); puff(e.x, 0.3, e.z, '#f4f4ff', 1, 0.8);
+    if (!e.hitDash && d < e.r + 1.1 && player.y < 1.6 * e.size) { e.hitDash = true; hurtPlayer(BOSS_DMG); }
+    return true;
+  }
+  e.skillCd -= dt;
+  if (e.skillCd <= 0 && d < (e.boss ? 20 : SHOT_RANGE - 2)) {
+    e.skillCd = e.boss ? (rage ? 2 : 3) : 2.3 + Math.random(); e.skill = e.boss && e.skills++ % 2 ? 'dash' : 'throw'; e.wind = e.boss ? 0.65 : 0.5; return true;
+  }
+  return false;
+}
+function updateShots(dt) {
+  for (const q of shots) {
+    q.t -= dt; q.x += q.dx * SHOT_SPEED * dt; q.z += q.dz * SHOT_SPEED * dt;
+    if (Math.hypot(q.x - player.x, q.z - player.z) < 0.55 + q.r && Math.abs(q.y - player.y - 1.1) < 1.15 && !player.act) { hurtPlayer(q.dmg); q.t = 0; }
+    if (obstacles.some(o => !o.flat && Math.hypot(o.x - q.x, o.z - q.z) < o.r)) { q.t = 0; puff(q.x, q.y, q.z, '#ffb03a', 4, 0.5); }
+    q.mesh.position.set(q.x, q.y, q.z); q.mesh.rotation.z += dt * 20; q.trail -= dt;
+    if (q.trail <= 0 && puffs.length < 130) { q.trail = 0.04; const m = new THREE.Sprite(glowMat('#ff2a1a')); m.position.copy(q.mesh.position); scene.add(m); puffs.push({ mesh: m, vx: 0, vy: 0, vz: 0, t: 0.25, s: 0.7 }); }
+    if (q.t <= 0) scene.remove(q.mesh);
+  }
+  shots = shots.filter(q => q.t > 0);
 }
 function killEnemy(e) {
   e.dead = true; scene.remove(e.mesh); sfx.dead(); kills++;
@@ -934,6 +1091,95 @@ function puff(x, y, z, color, n, s = 1) {
 }
 function label(t, x, y, z, color, size = 22) { if (labels.length < 60) labels.push({ t, x, y, z, color, size, life: 0.9 }); }
 
+// ===== 표창 재질별 이펙트 =====
+// 재질(tier)마다 모양과 움직임이 다르고, 같은 재질 안에서는 레벨(power 0~5)이 오를수록 크고 많아진다.
+const powerOf = (lv) => (lv - 1) % LEVELS_PER_CHAPTER;
+const shapeTex = {};
+function shapeTexture(k) {
+  if (shapeTex[k]) return shapeTex[k];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'); g.translate(32, 32); g.fillStyle = g.strokeStyle = '#fff'; g.lineCap = 'round';
+  const spike = (n, R, r) => { g.beginPath(); for (let i = 0; i < n * 2; i++) { const a = i * PI / n, q = i % 2 ? r : R; g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.fill(); };
+  if (k === 'leaf') { g.beginPath(); g.moveTo(-28, 0); g.quadraticCurveTo(0, -22, 28, 0); g.quadraticCurveTo(0, 22, -28, 0); g.fill(); g.globalCompositeOperation = 'destination-out'; g.lineWidth = 3; g.beginPath(); g.moveTo(-26, 0); g.lineTo(20, 0); g.stroke(); }
+  else if (k === 'spark') { g.beginPath(); g.ellipse(0, 0, 31, 3.5, 0, 0, TAU); g.fill(); }
+  else if (k === 'twinkle') spike(4, 31, 5);
+  else if (k === 'snow') { g.lineWidth = 4; for (let i = 0; i < 6; i++) { g.rotate(PI / 3); g.beginPath(); g.moveTo(0, 0); g.lineTo(28, 0); g.moveTo(17, 0); g.lineTo(24, 8); g.moveTo(17, 0); g.lineTo(24, -8); g.stroke(); } }
+  else if (k === 'petal') { g.beginPath(); g.moveTo(-26, 0); g.bezierCurveTo(-10, -26, 20, -24, 27, -7); g.lineTo(19, 0); g.lineTo(27, 7); g.bezierCurveTo(20, 24, -10, 26, -26, 0); g.fill(); }
+  else if (k === 'star') spike(5, 30, 13);
+  return shapeTex[k] = k === 'soft' ? softTex : new THREE.CanvasTexture(cv);
+}
+const shapeMats = {};
+function shapeMat(shape, color, glow) {
+  const turn = shape === 'soft' ? 0 : Math.floor(Math.random() * 8), k = [shape, color, glow, turn].join();
+  return shapeMats[k] || (shapeMats[k] = new THREE.SpriteMaterial({ map: shapeTexture(shape), color: srgb(color).multiplyScalar(shape === 'soft' ? glow : Math.min(glow, 1.8)), rotation: turn * 0.785, transparent: true, depthWrite: false, blending: glow > 1.3 && shape === 'soft' ? THREE.AdditiveBlending : THREE.NormalBlending }));
+}
+// g: 중력, drag: 감속, swirl: 소용돌이
+function bit(shape, color, glow, x, y, z, vx, vy, vz, t, size, o = {}) {
+  if (puffs.length > 420) return;
+  const mesh = new THREE.Sprite(shapeMat(shape, color, glow)); mesh.position.set(x, y, z); mesh.scale.setScalar(0.01); scene.add(mesh); puffs.push({ mesh, vx, vy, vz, t, s: size, g: 5, ...o });
+}
+function burst(shape, color, glow, x, y, z, n, speed, t, size, o = {}) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * TAU, c = Math.random() * 1.6 - 0.6, k = Math.sqrt(Math.max(0.1, 1 - c * c)), v = speed * (0.5 + Math.random() * 0.7); bit(shape, color, glow, x, y, z, Math.cos(a) * k * v, c * v + (o.up || 0), Math.sin(a) * k * v, t * (0.7 + Math.random() * 0.6), size * (0.7 + Math.random() * 0.6), o); }
+}
+const fxRings = Array.from({ length: 26 }, () => { const m = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 56), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })); m.visible = false; m.userData = { t: 0 }; scene.add(m); return m; });
+let ringNo = 0;
+function fxRing(x, y, z, color, R, t, o = {}) {
+  const m = fxRings[ringNo++ % fxRings.length]; m.position.set(x, y, z); m.rotation.set(o.stand ? Math.random() * 0.6 : -PI / 2, o.stand ? yaw + (Math.random() - 0.5) : 0, 0);
+  m.material.color.copy(srgb(color)).multiplyScalar((o.glow || 2.4) * 0.5); m.userData = { t, T: t, R, wait: o.wait || 0, inward: o.inward }; m.visible = false;
+}
+const iceGeo = new THREE.ConeGeometry(0.17, 1.2, 5); iceGeo.translate(0, 0.5, 0);
+const iceMat = new THREE.MeshStandardMaterial({ color: srgb('#9fe6ff'), emissive: srgb('#2aa8ff'), emissiveIntensity: 1.1, roughness: 0.12, transparent: true, opacity: 0.85, flatShading: true });
+function iceSpike(x, z, a, d, size) { if (puffs.length > 420) return; const mesh = new THREE.Mesh(iceGeo, iceMat); mesh.position.set(x + Math.cos(a) * d, 0, z + Math.sin(a) * d); mesh.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45); mesh.scale.setScalar(0.01); scene.add(mesh); puffs.push({ mesh, vx: 0, vy: 0, vz: 0, t: 0.55 + Math.random() * 0.25, s: size, g: 0 }); }
+const hitLight = new THREE.PointLight(0xffffff, 0, 16, 1.8); scene.add(hitLight);
+function flashLight(x, y, z, color, k) { if (k < hitLight.intensity) return; hitLight.position.set(x, y + 0.6, z); hitLight.color.copy(srgb(color)); hitLight.intensity = k; }
+const GALAXY = ['#ff6ad5', '#8a5cff', '#4ad8ff', '#fff2a0'];
+const any = (a) => a[Math.floor(Math.random() * a.length)];
+
+// 날아가는 꼬리
+function trailFx(q) {
+  const t = tierOf(q.lv), p = powerOf(q.lv), k = 1 + p * 0.16, r = () => (Math.random() - 0.5) * 0.3 * k, x = q.x + r(), y = q.y + r(), z = q.z + r();
+  if (t === 0) bit('leaf', any(['#ffb03a', '#d9772e', '#e8d04a']), 1.1, x, y, z, r() * 5, 0.6, r() * 5, 0.5, 0.38 * k, { g: 3 });
+  else if (t === 1) bit('spark', '#cfe6ff', 2.6, x, y, z, r() * 9, r() * 9, r() * 9, 0.2, 0.55 * k, { g: 0 });
+  else if (t === 2) bit('twinkle', any(['#ffd23a', '#fff3b0']), 2.6, x, y, z, r() * 3, 0.4, r() * 3, 0.42, 0.42 * k, { g: 4 });
+  else if (t === 3) { bit('snow', '#d9f5ff', 1.7, x, y, z, r() * 3, -0.3, r() * 3, 0.5, 0.34 * k, { g: 1.5 }); bit('soft', '#5cc8ff', 1.4, q.x, q.y, q.z, 0, 0.2, 0, 0.28, 0.75 * k, { g: 0 }); }
+  else if (t === 4) { bit('petal', any(['#ff8fc4', '#ffc4de', '#ff6aa8']), 1.15, x, y, z, r() * 8, 0.8, r() * 8, 0.75, 0.32 * k, { g: 2.5, swirl: 5 }); bit('soft', '#ff6ab0', 1.5, q.x, q.y, q.z, 0, 0, 0, 0.2, 0.6 * k, { g: 0 }); }
+  else if (t === 5) { bit('soft', any(['#ff5a14', '#ff9a1e', '#ff3206']), 3, x, y, z, r() * 2, 2.2, r() * 2, 0.36, 0.85 * k, { g: -4 }); if (Math.random() < 0.4) bit('soft', '#2a1c1a', 1, x, y + 0.2, z, 0, 1.6, 0, 0.6, 0.8 * k, { g: -1 }); }
+  else { const a = q.t * 46; for (const i of [0, PI]) bit('star', any(GALAXY), 2.8, q.x + q.dz * Math.cos(a + i) * 0.5 * k, q.y + Math.sin(a + i) * 0.5 * k, q.z - q.dx * Math.cos(a + i) * 0.5 * k, 0, 0, 0, 0.5, 0.36 * k, { g: 0 }); bit('soft', '#6a1cff', 1.3, q.x, q.y, q.z, 0, 0, 0, 0.3, 0.9 * k, { g: 0 }); }
+}
+// 맞았을 때
+function impactFx(x, y, z, lv, size = 1) {
+  const t = tierOf(lv), p = powerOf(lv), k = (1 + p * 0.2) * size, n = (b) => Math.round(b * (0.7 + p * 0.28)), c = TIERS[t].c;
+  flashLight(x, y, z, c[1], 1 + t * 0.5 + p * 0.5);
+  if (t === 0) { burst('leaf', '#ffb03a', 1.2, x, y, z, n(8), 4.5, 0.6, 0.5 * k, { swirl: 3 }); burst('leaf', '#c9662a', 1.1, x, y, z, n(6), 5, 0.55, 0.42 * k, { up: 1 }); fxRing(x, 0.15, z, '#ffc46a', 1.4 * k, 0.3); }
+  else if (t === 1) { burst('spark', '#e8f4ff', 3.2, x, y, z, n(8), 9, 0.24, 0.9 * k, { g: 8 }); bit('twinkle', '#ffffff', 2.6, x, y, z, 0, 0, 0, 0.16, 2.1 * k, { g: 0 }); }
+  else if (t === 2) { burst('twinkle', '#ffd23a', 3, x, y, z, n(8), 5.5, 0.6, 0.5 * k, { g: 9, up: 2 }); bit('soft', '#ffb61e', 2, x, y, z, 0, 0, 0, 0.2, 2.2 * k, { g: 0 }); fxRing(x, y, z, '#ffc62e', 1.5 * k, 0.3, { stand: true }); }
+  else if (t === 3) { for (let i = 0; i < n(4); i++) iceSpike(x, z, Math.random() * TAU, 0.5 + Math.random() * 0.5 * k, 0.9 * k); burst('snow', '#e6f9ff', 1.8, x, y, z, n(5), 3.6, 0.7, 0.42 * k, { g: 2 }); bit('soft', '#4ab8ff', 1.8, x, y, z, 0, 0, 0, 0.3, 2.6 * k, { g: 0 }); fxRing(x, 0.15, z, '#6fd6ff', 2 * k, 0.4); }
+  else if (t === 4) { for (let i = 0; i < n(13); i++) { const a = i * 0.9, r = 0.5 + Math.random() * 0.7 * k; bit('petal', any(['#ff8fc4', '#ffc4de', '#ff5fa2']), 1.15, x + Math.cos(a) * r, 0.3 + Math.random() * y, z + Math.sin(a) * r, -Math.sin(a) * 5 * k, 3 + Math.random() * 3, Math.cos(a) * 5 * k, 0.75 + Math.random() * 0.35, 0.42 * k, { g: 1, swirl: 7 }); } bit('soft', '#ff6ab0', 2, x, y, z, 0, 0, 0, 0.25, 2.5 * k, { g: 0 }); fxRing(x, 0.15, z, '#ff8fc4', 2.2 * k, 0.45); fxRing(x, y, z, '#ff6ab0', 1.6 * k, 0.3, { stand: true }); }
+  else if (t === 5) { bit('soft', '#fff0b0', 3.4, x, y, z, 0, 0, 0, 0.16, 3.2 * k, { g: 0 }); burst('soft', '#ff5a14', 3, x, y, z, n(8), 4.2, 0.42, 1.3 * k, { g: -3, drag: 3 }); burst('soft', '#2a1c1a', 1, x, y + 0.4, z, n(3), 2, 0.8, 1.5 * k, { g: -2, drag: 2 }); burst('soft', '#ffb02e', 3.6, x, y, z, n(7), 8, 0.6, 0.24 * k, { g: 15, up: 4 }); fxRing(x, 0.15, z, '#ff6a14', 2.9 * k, 0.4, { glow: 3.4 }); }
+  else { fxRing(x, y, z, '#a04bff', 2.6 * k, 0.22, { stand: true, inward: true, glow: 3.2 }); bit('soft', '#6a1cff', 1.3, x, y, z, 0, 0, 0, 0.32, 3.2 * k, { g: 0 }); for (const g of GALAXY) burst('star', g, 2.8, x, y, z, n(4), 7, 0.7, 0.42 * k, { g: 0, drag: 2.4, swirl: 4 }); GALAXY.slice(0, 3).forEach((g, i) => fxRing(x, i ? y : 0.15, z, g, (2.4 + i * 0.5) * k, 0.45, { stand: i > 0, wait: 0.06 + i * 0.07, glow: 3 })); }
+  // 같은 재질의 높은 레벨에는 충격파와 흔들림이 더해진다
+  if (p >= 3) { fxRing(x, 0.18, z, c[1], (1.6 + p * 0.4) * size, 0.38, { wait: 0.04 }); shakeCam = Math.max(shakeCam, 0.05 + (p - 3) * 0.05 + t * 0.012); }
+  if (p === 5) { for (let i = 0; i < 7; i++) bit('soft', c[1], 2.6, x, 0.4 + i * 0.75, z, 0, 2.5, 0, 0.34 - i * 0.02, (1.7 - i * 0.14) * size, { g: 0 }); fxRing(x, y + 0.4, z, c[1], 2.2 * size, 0.3, { stand: true }); }
+}
+// 합체했을 때 주인공 둘레로 솟는 빛
+function mergeFx(lv, best) {
+  const t = tierOf(lv), p = powerOf(lv), c = TIERS[t].c, shape = ['leaf', 'spark', 'twinkle', 'snow', 'petal', 'soft', 'star'][t], glow = t === 0 || t === 4 ? 1.1 : 2.6, n = best ? 20 + p * 7 : 7;
+  for (let i = 0; i < n; i++) { const a = i * 2.4, r = 1 + Math.random() * 0.5; bit(shape, t === 6 ? any(GALAXY) : c[i % 2], glow, player.x + Math.cos(a) * r, player.y + 0.2 + Math.random() * 0.8, player.z + Math.sin(a) * r, -Math.sin(a) * 3, 3 + Math.random() * 3.5, Math.cos(a) * 3, 0.7 + Math.random() * 0.4, 0.36 + p * 0.04, { g: 0, swirl: 5 }); }
+  fxRing(player.x, 0.2, player.z, c[1], best ? 3.5 + p * 0.5 : 1.8, 0.5);
+  if (best) { fxRing(player.x, 0.25, player.z, c[0], 5 + p * 0.6, 0.6, { wait: 0.12 }); flashLight(player.x, 1.6, player.z, c[1], 5); shakeCam = Math.max(shakeCam, 0.12); label(`Lv.${lv} ${TIERS[t].name} 표창!`, player.x, 4, player.z, c[0], 30 + p * 2); }
+}
+function updateShapes(dt) {
+  hitLight.intensity = Math.max(0, hitLight.intensity - dt * (6 + hitLight.intensity * 9));
+  for (const m of fxRings) { const u = m.userData; if (u.t <= 0) continue; if (u.wait > 0) { u.wait -= dt; continue; } u.t -= dt; const q = 1 - Math.max(0, u.t) / u.T, e = 1 - (1 - q) * (1 - q); m.visible = u.t > 0; m.scale.setScalar(u.R * (u.inward ? 1.05 - e : 0.15 + e * 0.85)); m.material.opacity = (1 - q) * 0.75; }
+}
+// 날아가는 표창 뒤로 늘어지는 빛줄기. 강할수록 길고 굵다.
+const streakTex = (() => { const cv = document.createElement('canvas'); cv.width = 32; cv.height = 128; const g = cv.getContext('2d'), im = g.createImageData(32, 128); for (let y = 0; y < 128; y++) for (let x = 0; x < 32; x++) { const i = (y * 32 + x) * 4, a = Math.pow(1 - Math.abs(x - 15.5) / 16, 2) * Math.pow(1 - y / 128, 1.5); im.data[i] = im.data[i + 1] = im.data[i + 2] = 255; im.data[i + 3] = a * 255; } g.putImageData(im, 0, 0); return new THREE.CanvasTexture(cv); })();
+const streakGeo = new THREE.PlaneGeometry(1, 1); streakGeo.rotateX(-PI / 2); streakGeo.translate(0, 0, 0.5);
+const streakMats = {};
+function makeStreak(lv) {
+  const t = tierOf(lv), p = powerOf(lv), m = new THREE.Mesh(streakGeo, streakMats[t] || (streakMats[t] = new THREE.MeshBasicMaterial({ map: streakTex, color: srgb(TIERS[t].c[1]).multiplyScalar(t ? 2.6 : 1.5), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })));
+  m.userData.len = 1 + t * 0.35 + p * 0.55; m.scale.set(0.45 + t * 0.06 + p * 0.1, 1, 0.01); scene.add(m); return m;
+}
+
 // ===== 던지기 =====
 const ray = new THREE.Raycaster();
 function project(x, y, z) { v3.set(x, y, z).project(camera); return { x: (v3.x + 1) / 2 * VW, y: (1 - v3.y) / 2 * VH, ok: v3.z < 1 && v3.z > -1 }; }
@@ -942,14 +1188,14 @@ function findTarget() {
   let best = null, score = 1e9;
   if (throwing && cursor.used) {          // 마우스: 커서 가까이에 있는 적
     for (const e of enemies) {
-      const d = Math.hypot(e.x - player.x, e.z - player.z), p = project(e.x, e.h / 2, e.z); if (!p.ok || d > 34) continue;
+      const d = Math.hypot(e.x - player.x, e.z - player.z), p = project(e.x, e.h / 2, e.z); if (!p.ok || d > STAR_RANGE + e.r) continue;
       const s = Math.hypot(p.x - cursor.x, p.y - cursor.y); if (s < 150 && s < score) { score = s; best = e; }
     }
     return best;
   }
   for (const e of enemies) {              // 키보드: 앞쪽에서 가장 가까운 적
     const dx = e.x - player.x, dz = e.z - player.z, d = Math.hypot(dx, dz), front = (dx * fx + dz * fz) / (d || 1);
-    if (d > 28 || (front < 0.35 && d > 9)) continue;
+    if (d > STAR_RANGE + e.r || (front < 0.35 && d > 9)) continue;
     const s = d * (front > 0.35 ? 1 : 2); if (s < score) { score = s; best = e; }
   }
   return best;
@@ -963,18 +1209,18 @@ function throwStars() {
     const o = ray.ray.origin, d = ray.ray.direction; if (d.y < -0.02) { const k = -o.y / d.y; dx = o.x + d.x * k - player.x; dz = o.z + d.z * k - player.z; }
   }
   const len = Math.hypot(dx, dz) || 1; dx /= len; dz /= len;
-  player.face = Math.atan2(dx, dz); player.swing = 1; player.throws++; throwCd = THROW_GAP; sfx.toss();
+  player.face = Math.atan2(dx, dz); player.swing = 1; player.throws++; throwCd = THROW_GAP; TOSS[tierOf(gear[0].l)](powerOf(gear[0].l));
   gear.forEach((s, k) => {
-    const a = player.face + [0, 0.28, -0.28][k], mesh = starMesh(s.l, 0.5 + tierOf(s.l) * 0.03);
+    const a = player.face + [0, 0.28, -0.28][k], mesh = starMesh(s.l, 0.42 + tierOf(s.l) * 0.035 + powerOf(s.l) * 0.06);
     mesh.rotation.set(Math.PI / 2, 0, 0); scene.add(mesh);
-    stars.push({ mesh, lv: s.l, target: t, x: player.x + dx * 0.8, y: player.y + 1.4, z: player.z + dz * 0.8, dx: Math.sin(a), dz: Math.cos(a), dy: 0, t: 1.0, trail: 0 });
+    stars.push({ mesh, streak: makeStreak(s.l), flown: 0, lv: s.l, target: t, x: player.x + dx * 0.8, y: player.y + 1.4, z: player.z + dz * 0.8, dx: Math.sin(a), dz: Math.cos(a), dy: 0, t: STAR_RANGE / STAR_SPEED, trail: 0 });
   });
 }
 function hitEnemy(e, lv) {
   const d = dmgOf(lv) * (0.9 + Math.random() * 0.2);
-  e.hp -= d; e.squash = 1; e.angry = true; sfx.hit();
-  label(fmt(Math.max(1, d)), e.x + (Math.random() - 0.5), e.h + 0.3, e.z, TIERS[tierOf(lv)].c[0], 23);
-  puff(e.x, e.h * 0.55, e.z, TIERS[tierOf(lv)].c[1], 3, 0.6);
+  e.hp -= d; e.squash = 1; e.angry = true; sfx.hit(lv);
+  label(fmt(Math.max(1, d)), e.x + (Math.random() - 0.5), e.h + 0.3, e.z, TIERS[tierOf(lv)].c[0], 20 + powerOf(lv) * 2.6);
+  impactFx(e.x + (Math.random() - 0.5) * 0.3, e.h * 0.55, e.z, lv, e.boss ? 1.35 : 1);
   if (e.hp <= 0 && !e.dead) killEnemy(e);
 }
 
@@ -985,17 +1231,17 @@ function collide(o, r) {
 }
 // 회피: 좌우는 잽싼 스텝, 앞뒤는 구르기. 움직이는 동안은 맞지 않는다.
 function dodge(f, s) {
-  if (state !== 'play' || player.act || player.actCd > 0) return;
+  if (state !== 'play' || cine > 0 || player.act || player.actCd > 0) return;
   if (!f && !s) f = 1;
   const roll = f !== 0, l = Math.hypot(f, s), fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw), dx = (fx * f + rx * s) / l, dz = (fz * f + rz * s) / l;
   player.act = { roll, dir: roll ? f : s, dx, dz, t: 0, dur: roll ? 0.5 : 0.26, dist: roll ? 7 : 6 };
   player.face = roll ? Math.atan2(dx * f, dz * f) : Math.atan2(fx, fz); player.swing = 0; player.flip = 0;   // 뒤구르기는 앞을 본 채로
-  sfx.dash(); puff(player.x, 0.3, player.z, '#f4f4ff', 6, 0.6);
+  if (roll) sfx.roll(f < 0); else sfx.step(); puff(player.x, 0.3, player.z, '#f4f4ff', 6, 0.6);
 }
 // 점프, 공중에서 한 번 더 누르면 공중제비
 function jump() {
-  if (state !== 'play' || player.act) return;
-  if (player.y === 0) { player.vy = 11.5; player.jumps = 1; tone(300, 0.15, 'sine', 0.05, 620); puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); }
+  if (state !== 'play' || cine > 0 || player.act) return;
+  if (player.y === 0) { player.vy = 11.5; player.jumps = 1; sfx.jump(); puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); }
   else if (player.jumps < 2) { player.vy = 11; player.jumps = 2; player.flip = 1; player.flipDir = keys.KeyS || keys.ArrowDown ? -1 : 1; sfx.flip(); puff(player.x, player.y + 0.3, player.z, '#7fd0ff', 8, 0.6); }
 }
 const turnTo = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
@@ -1003,8 +1249,8 @@ function step(dt) {
   time += dt;
   if (msgTimer > 0 && (msgTimer -= dt) <= 0) $('msg').classList.remove('show');
   // 이동
-  if (keys.ArrowLeft) yaw += 2.3 * dt; if (keys.ArrowRight) yaw -= 2.3 * dt;
-  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  if (keys.KeyA) yaw += 2.3 * dt; if (keys.KeyD) yaw -= 2.3 * dt;
+  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), s = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
   let mx = -Math.sin(yaw) * f + Math.cos(yaw) * s, mz = -Math.cos(yaw) * f - Math.sin(yaw) * s; const ml = Math.hypot(mx, mz);
   const act = player.act;
   if (act) {
@@ -1014,7 +1260,7 @@ function step(dt) {
   collide(player, 0.55);
   player.actCd -= dt; player.flip = Math.max(0, player.flip - dt / 0.5); player.land = Math.max(0, player.land - dt * 5);
   player.vy -= 28 * dt; player.y = Math.max(0, player.y + player.vy * dt);
-  if (player.y === 0) { if (player.vy < -6) { player.land = 1; puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); } player.vy = 0; player.jumps = 0; }
+  if (player.y === 0) { if (player.vy < -6) { player.land = 1; sfx.land(); puff(player.x, 0.2, player.z, '#f4f4ff', 4, 0.5); } player.vy = 0; player.jumps = 0; }
   shakeCam = Math.max(0, shakeCam - dt * 1.6); player.swing = Math.max(0, player.swing - dt * 4); throwCd -= dt; sinceHit += dt; hurtTimer = Math.max(0, hurtTimer - dt);
   if (sinceHit > 4 && hp < 100) hp = Math.min(100, hp + 14 * dt);
   if ((throwing || keys.KeyF) && throwCd <= 0 && !(player.act && player.act.roll)) throwStars();
@@ -1025,25 +1271,30 @@ function step(dt) {
   for (const e of enemies) {
     const dx = player.x - e.x, dz = player.z - e.z, d = Math.hypot(dx, dz), reach = e.r + 1.3;
     e.born = Math.min(1, e.born + dt * 3); e.cd -= dt; e.squash = Math.max(0, e.squash - dt * 6); e.swing = Math.max(0, e.swing - dt * 3);
-    if (d < 13) e.angry = true; else if (d > 30 && !e.boss) e.angry = false;
+    if (d < 14) e.angry = true; else if (d > 30 && !e.boss) e.angry = false;
     let sp = 0;
-    if (e.angry) { e.face = turnTo(e.face, Math.atan2(dx, dz), Math.min(1, dt * 8)); if (d > reach * 0.9) sp = e.boss ? 4.2 : 5; }
+    const busy = e.angry && (e.boss || e.thrower) && enemySkill(e, d, dt);
+    if (busy) { if (e.wind > 0) e.face = turnTo(e.face, Math.atan2(dx, dz), Math.min(1, dt * 10)); }
+    else if (e.angry && e.thrower && d < 11) { e.face = turnTo(e.face, Math.atan2(dx, dz), Math.min(1, dt * 8)); sp = d < 6.5 ? -3.6 : 0; }   // 거리를 두고 던진다
+    else if (e.angry) { e.face = turnTo(e.face, Math.atan2(dx, dz), Math.min(1, dt * 8)); if (d > reach * 0.9) sp = e.boss ? 4.9 : ENEMY_SPEED; }
     else { e.turn -= dt; if (e.turn <= 0) { e.turn = 1.5 + Math.random() * 3; e.wander = Math.random() * 6.283; } e.face = turnTo(e.face, e.wander, Math.min(1, dt * 3)); sp = 1.7; }
-    e.x += Math.sin(e.face) * sp * dt; e.z += Math.cos(e.face) * sp * dt; e.walk += sp * dt * 2.2;
+    e.x += Math.sin(e.face) * sp * dt; e.z += Math.cos(e.face) * sp * dt; e.walk += sp * dt * 2.2; e.moving = sp !== 0 || e.dash > 0;
     for (const q of enemies) if (q !== e) { const ax = e.x - q.x, az = e.z - q.z, ad = Math.hypot(ax, az), m = e.r + q.r; if (ad < m && ad > 0.001) { e.x += ax / ad * (m - ad) * 0.3; e.z += az / ad * (m - ad) * 0.3; } }
     collide(e, e.r * 0.7);
     if (d < reach && e.cd <= 0) {
       e.cd = 1.3; e.swing = 1;
-      if (player.y < 1.6 * e.size && !player.act) { hp -= e.boss ? 18 : 8; sinceHit = 0; hurtTimer = 0.35; shakeCam = 0.35; sfx.hurt(); }
+      if (player.y < 1.6 * e.size && !player.act) hurtPlayer(e.boss ? BOSS_DMG : ENEMY_DMG);
     }
   }
   if (hp <= 0) {
     const lost = Math.floor(money * 0.1); money -= lost; hp = 100;
     Object.assign(player, { x: 0, z: 34, y: 0, vy: 0, face: Math.PI, act: null, flip: 0, jumps: 0 }); yaw = 0;
-    enemies.forEach(e => { e.angry = false; if (Math.hypot(e.x, e.z - 34) < 16) e.z -= 26; });
+    shots.forEach(q => scene.remove(q.mesh)); shots = [];
+    enemies.forEach(e => { e.angry = false; e.wind = e.dash = 0; e.aura.visible = false; if (Math.hypot(e.x, e.z - 34) < 16) e.z -= 26; });
     say(lost ? `쓰러졌어요… ${fmt(lost)}원을 잃고 다시 시작!` : '쓰러졌어요… 다시 일어나요!', 3);
   }
 
+  updateShots(dt);
   // 날아가는 표창
   for (const q of stars) {
     q.t -= dt;
@@ -1052,15 +1303,16 @@ function step(dt) {
       q.dx += (dx / d - q.dx) * k; q.dz += (dz / d - q.dz) * k; const l = Math.hypot(q.dx, q.dz) || 1; q.dx /= l; q.dz /= l;
       q.y += (e.h * 0.55 - q.y) * Math.min(1, dt * 9);
     }
-    const n = 2, v = 40 * dt / n;
+    const n = 2, v = STAR_SPEED * dt / n;
     for (let i = 0; i < n && !q.done; i++) {
       q.x += q.dx * v; q.z += q.dz * v;
       for (const e of enemies) if (!e.dead && q.y < e.h + 0.6 && Math.hypot(e.x - q.x, e.z - q.z) < e.r + 0.55) { hitEnemy(e, q.lv); q.done = true; break; }
     }
-    q.mesh.position.set(q.x, q.y, q.z); q.mesh.rotation.z += dt * 28;
+    q.mesh.position.set(q.x, q.y, q.z); q.mesh.rotation.z += dt * 28; if (q.t < 0.07) { q.size = q.size || q.mesh.scale.x; q.mesh.scale.setScalar(q.size * Math.max(0.05, q.t / 0.07)); }
     if (q.t <= 0 || Math.hypot(q.x, q.z) > 62) q.done = true;
-    q.trail -= dt; if (q.trail <= 0 && puffs.length < 130) { q.trail = 0.016; const m = new THREE.Sprite(glowMat(TIERS[tierOf(q.lv)].c[1])); m.position.copy(q.mesh.position); scene.add(m); puffs.push({ mesh: m, vx: 0, vy: 0, vz: 0, t: 0.24, s: 0.55 }); }
-    if (q.done) scene.remove(q.mesh);
+    q.flown += STAR_SPEED * dt; q.streak.position.copy(q.mesh.position); q.streak.rotation.y = Math.atan2(-q.dx, -q.dz); q.streak.scale.z = Math.min(q.flown, q.streak.userData.len);
+    q.trail -= dt; if (q.trail <= 0) { q.trail = 0.03 - powerOf(q.lv) * 0.0025; trailFx(q); }
+    if (q.done) { scene.remove(q.mesh); scene.remove(q.streak); }
   }
   stars = stars.filter(q => !q.done); enemies = enemies.filter(e => !e.dead);
 
@@ -1081,11 +1333,15 @@ function step(dt) {
     if (c.done) scene.remove(c.mesh);
   }
   coins = coins.filter(c => !c.done);
-  for (const p of puffs) { p.t -= dt; p.vy -= 5 * dt; p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt; p.mesh.scale.setScalar(Math.max(0.01, p.s * Math.min(1, p.t * 4))); if (p.t <= 0) scene.remove(p.mesh); }
-  puffs = puffs.filter(p => p.t > 0);
-  for (const l of labels) { l.life -= dt; l.y += dt * 1.8; } labels = labels.filter(l => l.life > 0);
+  updateFx(dt); updateFireworks(dt);
 
   if (gateOpen && Math.hypot(player.x - GATE.x, player.z - GATE.z) < 2) enterGate();
+}
+function updateFx(dt) {
+  updateShapes(dt);
+  for (const p of puffs) { p.t -= dt; p.vy -= (p.g === undefined ? 5 : p.g) * dt; if (p.drag) { const k = Math.max(0, 1 - p.drag * dt); p.vx *= k; p.vy *= k; p.vz *= k; } if (p.swirl) { const a = p.swirl * dt, c = Math.cos(a), n = Math.sin(a), vx = p.vx; p.vx = vx * c - p.vz * n; p.vz = vx * n + p.vz * c; } p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt; p.mesh.scale.setScalar(Math.max(0.01, p.s * Math.min(1, p.t * 4))); if (p.t <= 0) scene.remove(p.mesh); }
+  puffs = puffs.filter(p => p.t > 0);
+  for (const l of labels) { l.life -= dt; l.y += dt * 1.8; } labels = labels.filter(l => l.life > 0);
 }
 function enterGate() {
   sfx.win(); money += bonus; bonus = 0; rain = 0;
@@ -1158,10 +1414,12 @@ function placeCamera(k) {
   for (const o of obstacles) { if (!o.c) continue; const ax = o.x - player.x, az = o.z - player.z, l = Math.hypot(sx, sz), t = (ax * sx + az * sz) / l, side = Math.abs(ax * sz - az * sx) / l; if (t > 1 && side < o.c + 0.5 && t / l - o.c < want + 0.5) want = Math.max(4, Math.min(want, (t - o.c) / l - 0.6)); }
   camDist += (want - camDist) * (k >= 1 ? 1 : k * 0.5);
   const d = camDist, j = shakeCam * 0.5;
-  camera.position.lerp(v3.set(player.x + sx * d, 2.3 + player.y * 0.4 + Math.sin(pitch) * d, player.z + sz * d), k);
-  camera.lookAt(player.x + (Math.random() - 0.5) * j, 2.3 + player.y * 0.4 + (Math.random() - 0.5) * j, player.z);
+  v3.set(player.x + sx * d, 2.3 + player.y * 0.4 + Math.sin(pitch) * d, player.z + sz * d);
+  const q = 1 - cine / CINE, w = cine > 0 ? sm(0, 0.24, q) * (1 - sm(0.8, 1, q)) : 0, mix = (a, b) => a + (b - a) * w;   // 문이 열리는 장면에서는 문 앞으로 날아간다
+  if (cine > 0) camera.position.set(mix(v3.x, GATE.x + 2.5 - q * 3), mix(v3.y, 2.6), mix(v3.z, GATE.z + 17 - q * 2)); else camera.position.lerp(v3, k);
+  camera.lookAt(mix(player.x, GATE.x) + (Math.random() - 0.5) * j, mix(2.3 + player.y * 0.4, 6) + (Math.random() - 0.5) * j, mix(player.z, GATE.z));
   // 그림자가 떨리지 않도록 조금씩 끊어서 따라간다
-  const gx = Math.round(player.x / 2) * 2, gz = Math.round((player.z - 6) / 2) * 2;
+  const gx = Math.round((w > 0.5 ? GATE.x : player.x) / 2) * 2, gz = Math.round(((w > 0.5 ? GATE.z + 6 : player.z) - 6) / 2) * 2;
   sun.target.position.set(gx, 0, gz); sun.position.copy(sunDir).multiplyScalar(70).add(sun.target.position);
   if (world) world.userData.sky.position.copy(camera.position);
 }
@@ -1171,7 +1429,7 @@ function outlined(t, x, y, size, color, align = 'center') {
 }
 function drawOverlay() {
   ox.clearRect(0, 0, VW, VH);
-  if (state !== 'play') return;
+  if (state !== 'play' || cine > 0) return;
   for (const e of enemies) {
     const p = project(e.x, e.h + 0.35, e.z); if (!p.ok || (e.hp >= e.max && !e.boss && !e.angry)) continue;
     const w = e.boss ? 120 : 54, h = e.boss ? 11 : 7;
@@ -1190,7 +1448,7 @@ function drawOverlay() {
   }
 }
 function renderFrame(dt) {
-  const moving = state === 'play' && (keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD || keys.ArrowUp || keys.ArrowDown), fast = poseHero(moving);
+  const moving = state === 'play' && (keys.KeyW || keys.KeyS || keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown), fast = poseHero(moving);
   updateGhosts(dt, fast);
   const fov = player.act ? 59 : 52; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 9); camera.updateProjectionMatrix(); }
   updateRibbons(dt);
@@ -1198,11 +1456,11 @@ function renderFrame(dt) {
   for (const e of enemies) {
     const k = e.size * e.born, q = Math.sin(e.squash * Math.PI) * 0.22, ghost = CHAPTERS[chapter - 1].foe.head === 'ghost';
     e.mesh.position.set(e.x, ghost ? 0.5 + Math.sin(time * 3 + e.walk) * 0.2 : Math.abs(Math.sin(e.walk)) * 0.08, e.z); e.mesh.rotation.y = e.face; e.mesh.scale.set(k * (1 + q), k * (1 - q), k * (1 + q));
-    pose(e.mesh, e.walk, true, e.swing);
+    pose(e.mesh, e.walk, e.moving, e.swing); if (e.wind > 0) { e.mesh.userData.a1.rotation.x = -2.7; e.mesh.userData.f1.rotation.x = -0.6; }
   }
-  const t = state === 'play' ? findTarget() : null;
+  const t = state === 'play' && cine <= 0 ? findTarget() : null;
   aimRing.visible = !!t; if (t) { aimRing.position.set(t.x, 0.12, t.z); aimRing.scale.setScalar(t.r * 1.5 + Math.sin(time * 8) * 0.08); }
-  if (gate) { const u = gate.userData; u.swirl.rotation.z += dt * (gateOpen ? 3 : 0.3); u.disc.material.uniforms.on.value = gateOpen ? 1 : 0; }
+  if (gate) updateGate(dt);
   if (weather) {
     const p = weather.geometry.attributes.position, up = chapter === 4 || chapter === 6 || chapter === 7 ? -1 : 1;
     for (let i = 0; i < p.count; i++) { let y = p.getY(i) - up * dt * (1.2 + (i % 5) * 0.35); if (y < 0) y += 22; if (y > 22) y -= 22; p.setY(i, y); p.setX(i, p.getX(i) + Math.sin(time + i) * dt * 0.7); }
@@ -1263,9 +1521,9 @@ document.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   keys[e.code] = true;
   if (!e.repeat) {
-    const dir = { KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0], KeyA: [0, -1], KeyD: [0, 1] }[e.code], now = performance.now();
+    const dir = { KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.code], now = performance.now();
     if (dir) { if (lastTap.code === e.code && now - lastTap.t < 260) { dodge(...dir); lastTap.code = ''; } else lastTap = { code: e.code, t: now }; }
-    if (e.key === 'Shift') dodge((keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0));
+    if (e.key === 'Shift') dodge((keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0));
     if (e.code === 'Space') jump();
   }
   if (e.code === 'KeyE') summon();   // 누르고 있으면 반복 입력으로 계속 소환
@@ -1291,7 +1549,7 @@ buildChapter();
 let lastT = performance.now(), prevT = lastT, slow = 16, sinceTune = 0;
 function loop(now) {
   const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000)); lastT = now;
-  if (state === 'play') { step(dt); uiTick(); } else { time += dt; if (state === 'title') yaw = Math.sin(time * 0.2) * 0.5; }
+  if (state === 'play') { if (cine > 0) updateCine(dt); else step(dt); uiTick(); } else { time += dt; if (state === 'title') yaw = Math.sin(time * 0.2) * 0.5; }
   renderFrame(dt);
   slow = slow * 0.96 + (now - prevT) * 0.04; prevT = now;
   if (++sinceTune > 90 && slow > 24 && quality > 0.6) { quality = Math.max(0.6, quality - 0.2); sinceTune = 0; resize(); }
