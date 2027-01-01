@@ -11,6 +11,8 @@ Three.js 기반 3D 아케이드 게임룸입니다. 브라우저에서 실행되
 | 고고드라이브 | 3D 레이싱 |
 | 베스트 슈터 | 2D 슈팅 |
 | 로봇 파이터 | 3D 액션 |
+| 고고 방탈출 | 3D 방탈출 |
+| 준비 중 (2대) | COMING SOON |
 
 ## 플레이 방법
 
@@ -94,7 +96,7 @@ const GAMES = [
     description: 'PUZZLE',
     screenshot: 'games/another-game/screenshots/gameplay.png',
   },
-  // 최대 3개까지 (오락기 3대)
+  // 아직 게임이 없는 자리는 comingSoon: true (path, screenshot 생략)
 ];
 ```
 
@@ -126,18 +128,9 @@ games/my-game/
 
 ### 5. 오락기 대수 변경 (선택)
 
-기본은 3대입니다. 대수를 바꾸려면 `arcade.js`에서 배치 위치를 수정합니다.
+오락기 대수와 위치는 `GAMES` 배열 길이에 맞춰 자동으로 정해집니다. 간격은 `arcade.js`의 `CABINET_SPACING`으로 조절합니다.
 
-```js
-// 현재 3대 배치 (arcade.js 내)
-const cabinetPositions = [-2.5, 0, 2.5];
-```
-
-- **2대**: `[-1.5, 1.5]`
-- **1대**: `[0]`
-- **4대 이상**: 간격을 줄이거나 카메라 위치 조정 필요
-
-`GAMES` 배열의 길이와 `cabinetPositions` 배열의 길이를 맞춰야 합니다.
+소품과 벽 포스터는 6대 기준으로 놓여 있으므로, 7대 이상으로 늘리면 `createProps()`의 위치도 조정해야 합니다.
 
 ### 6. 소품/배경 커스터마이징 (선택)
 

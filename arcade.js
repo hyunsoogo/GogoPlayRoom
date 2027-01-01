@@ -32,7 +32,26 @@ const GAMES = [
     description: '3D ESCAPE',
     screenshot: 'games/escape/game-start.png',
   },
+  // comingSoon: 게임이 준비되면 이 플래그를 지우고 path/screenshot을 채운다
+  {
+    id: 'coming-soon-1',
+    title: '준비 중',
+    color: '#44DD88',
+    description: 'COMING SOON',
+    comingSoon: true,
+  },
+  {
+    id: 'coming-soon-2',
+    title: '준비 중',
+    color: '#AA77FF',
+    description: 'COMING SOON',
+    comingSoon: true,
+  },
 ];
+
+// 오락기 x 좌표: 대수에 맞춰 가운데 정렬
+const CABINET_SPACING = 2.1;
+const cabinetPositions = GAMES.map((_, i) => (i - (GAMES.length - 1) / 2) * CABINET_SPACING);
 
 // ===== DOM Elements =====
 const coinCountEl = document.getElementById('coin-count');
@@ -271,8 +290,14 @@ scene.background = new THREE.Color(0x1a3a5c);
 scene.fog = new THREE.FogExp2(0x1a3a5c, 0.008);
 
 const camera = new THREE.PerspectiveCamera(50, canvasContainer.clientWidth / canvasContainer.clientHeight, 0.1, 100);
-camera.position.set(0, 2.8, 8.0);
-camera.lookAt(0, 1.4, 0);
+// 창 비율이 좁아도 양 끝 오락기가 보이도록 카메라 거리를 조정
+function fitCamera() {
+  const halfWidth = ((GAMES.length - 1) / 2) * CABINET_SPACING + 1.2;
+  const needed = halfWidth / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect) + 0.5;
+  camera.position.set(0, 2.8, Math.min(Math.max(needed, 9.6), 12));
+  camera.lookAt(0, 1.4, 0);
+}
+fitCamera();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(canvasContainer.clientWidth, canvasContainer.clientHeight);
@@ -311,15 +336,14 @@ fillLight.position.set(0, 2.5, 6);
 scene.add(fillLight);
 
 // Additional warm front lights per cabinet
-const frontLightPositions = [-3.75, -1.25, 1.25, 3.75];
-frontLightPositions.forEach((x) => {
+cabinetPositions.forEach((x) => {
   const fl = new THREE.PointLight(0xfff5e0, 0.5, 6);
   fl.position.set(x, 2.0, 3.0);
   scene.add(fl);
 });
 
 // Ceiling lights (visible light fixtures)
-[-4, -1.3, 1.3, 4].forEach((x) => {
+[-5.4, -1.8, 1.8, 5.4].forEach((x) => {
   const bulbGeo = new THREE.SphereGeometry(0.15, 12, 12);
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
   const bulb = new THREE.Mesh(bulbGeo, bulbMat);
@@ -376,9 +400,9 @@ function createFloor() {
   const floorTex = new THREE.CanvasTexture(floorCanvas);
   floorTex.wrapS = THREE.RepeatWrapping;
   floorTex.wrapT = THREE.RepeatWrapping;
-  floorTex.repeat.set(4, 4);
+  floorTex.repeat.set(6, 6);
 
-  const floorGeo = new THREE.PlaneGeometry(20, 20);
+  const floorGeo = new THREE.PlaneGeometry(30, 30);
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex,
     roughness: 0.7,
@@ -394,7 +418,7 @@ createFloor();
 
 // ===== Back Wall =====
 function createBackWall() {
-  const wallGeo = new THREE.PlaneGeometry(20, 8);
+  const wallGeo = new THREE.PlaneGeometry(30, 8);
   const wallCanvas = document.createElement('canvas');
   wallCanvas.width = 512;
   wallCanvas.height = 256;
@@ -418,6 +442,8 @@ function createBackWall() {
     }
   }
   const wallTex = new THREE.CanvasTexture(wallCanvas);
+  wallTex.wrapS = THREE.RepeatWrapping;
+  wallTex.repeat.set(1.5, 1);
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9, metalness: 0.0 });
   const wall = new THREE.Mesh(wallGeo, wallMat);
   wall.position.set(0, 4, -1.5);
@@ -441,7 +467,7 @@ function createProps() {
   rim.position.y = 0.6;
   rim.rotation.x = Math.PI / 2;
   trashGroup.add(rim);
-  trashGroup.position.set(6.0, 0, 1.0);
+  trashGroup.position.set(7.3, 0, 1.0);
   scene.add(trashGroup);
 
   // --- Round Table with Stools (left side) ---
@@ -477,14 +503,14 @@ function createProps() {
     sLeg.position.set(sx, 0.3, sz);
     tableGroup.add(sLeg);
   });
-  tableGroup.position.set(-6.0, 0, 1.5);
+  tableGroup.position.set(-7.3, 0, 1.5);
   scene.add(tableGroup);
 
   // --- Wall Posters/Frames ---
   const posterData = [
-    { x: -6.2, y: 3.0, w: 1.2, h: 1.6, color: '#ff3333', text: 'GAME\nON!' },
-    { x: 6.2, y: 3.0, w: 1.0, h: 1.0, color: '#00bbaa', text: 'HIGH\nSCORE' },
-    { x: 6.2, y: 1.2, w: 0.9, h: 1.1, color: '#33cc66', text: 'PLAY!' },
+    { x: -8.3, y: 3.0, w: 1.2, h: 1.6, color: '#ff3333', text: 'GAME\nON!' },
+    { x: 8.3, y: 3.0, w: 1.0, h: 1.0, color: '#00bbaa', text: 'HIGH\nSCORE' },
+    { x: 8.3, y: 1.2, w: 0.9, h: 1.1, color: '#33cc66', text: 'PLAY!' },
   ];
   posterData.forEach((p) => {
     const pCanvas = document.createElement('canvas');
@@ -549,7 +575,7 @@ function createProps() {
   const cap = new THREE.Mesh(capGeo, standMat);
   cap.position.y = 1.28;
   gumGroup.add(cap);
-  gumGroup.position.set(-5.5, 0, 0.8);
+  gumGroup.position.set(-6.6, 0, 0.8);
   scene.add(gumGroup);
 
   // --- Kirby ---
@@ -623,7 +649,7 @@ function createProps() {
   rightCheek.scale.set(1.0, 0.7, 0.3);
   kirbyGroup.add(rightCheek);
 
-  kirbyGroup.position.set(5.5, 0, 0.5);
+  kirbyGroup.position.set(6.7, 0, 0.5);
   kirbyGroup.rotation.y = -0.3;
   scene.add(kirbyGroup);
 
@@ -669,7 +695,6 @@ const neonSign = createNeonSign();
 
 // ===== Create Cabinets =====
 const cabinetGroups = [];
-const cabinetPositions = [-3.75, -1.25, 1.25, 3.75];
 
 GAMES.forEach((game, i) => {
   const cabinet = createArcadeCabinet(game);
@@ -750,7 +775,10 @@ renderer.domElement.addEventListener('mousemove', (e) => {
     renderer.domElement.style.cursor = 'none';
   } else if (intersects.length > 0) {
     const hit = intersects[0].object;
-    if (hit.userData.type === 'coinSlot' || (hit.userData.type === 'screen' && findCabinetByGameId(hit.userData.gameId).userData.isReady)) {
+    const hitCabinet = findCabinetByGameId(hit.userData.gameId);
+    if (hitCabinet.userData.game.comingSoon) {
+      renderer.domElement.style.cursor = 'default';
+    } else if (hit.userData.type === 'coinSlot' || (hit.userData.type === 'screen' && hitCabinet.userData.isReady)) {
       renderer.domElement.style.cursor = 'pointer';
     } else {
       renderer.domElement.style.cursor = 'default';
@@ -787,10 +815,11 @@ const activeCoins = [];
 function handleCoinInsert3D(game, cabinet) {
   if (cabinet.userData.isReady) return;
 
-  if (coins <= 0) {
+  // 동전이 없거나 준비 중인 오락기: 동전을 차감하지 않고 흔들기만 한다
+  if (coins <= 0 || game.comingSoon) {
     playErrorSound();
-    // Shake animation
-    const origX = cabinet.position.x;
+    // Shake animation (흔들리는 중에 다시 클릭해도 원위치 유지)
+    const origX = cabinet.userData.shakeUntil ? cabinet.userData.shakeOrigX : cabinet.position.x;
     const shakeStart = performance.now();
     cabinet.userData.shakeUntil = shakeStart + 500;
     cabinet.userData.shakeOrigX = origX;
@@ -1220,6 +1249,7 @@ window.addEventListener('resize', () => {
   const w = canvasContainer.clientWidth;
   const h = canvasContainer.clientHeight;
   camera.aspect = w / h;
+  fitCamera();
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
 });

@@ -231,8 +231,9 @@ function createScreen(game, W) {
   const screenGeo = new THREE.PlaneGeometry(screenW, screenH);
 
   // Load screenshot texture
-  const loader = new THREE.TextureLoader();
-  const screenshotTex = loader.load(game.screenshot);
+  const screenshotTex = game.comingSoon
+    ? createComingSoonTexture(game)
+    : new THREE.TextureLoader().load(game.screenshot);
   screenshotTex.minFilter = THREE.LinearFilter;
 
   const screenMat = new THREE.MeshStandardMaterial({
@@ -295,6 +296,39 @@ function createScreen(game, W) {
   screenGroup.add(glassMesh);
 
   return screenGroup;
+}
+
+// ===== Coming Soon Screen =====
+function createComingSoonTexture(game) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+
+  function draw() {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#0a0a18';
+    ctx.fillRect(0, 0, 512, 384);
+    ctx.strokeStyle = game.color;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(24, 24, 464, 336);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = game.color;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = game.color;
+    ctx.font = '96px "Press Start 2P", monospace';
+    ctx.fillText('?', 256, 130);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '40px "Press Start 2P", monospace';
+    ctx.fillText('COMING', 256, 240);
+    ctx.fillText('SOON', 256, 300);
+    tex.needsUpdate = true;
+  }
+  draw();
+  document.fonts.ready.then(draw);
+  return tex;
 }
 
 // ===== Control Panel =====
