@@ -41,7 +41,9 @@ Three.js 기반 3D 아케이드 게임룸입니다. 브라우저에서 실행되
 
 ## 실행
 
-로컬 HTTP 서버로 실행합니다.
+macOS에서는 `오락실 열기.command`를 더블클릭하면 서버가 켜지고 브라우저가 열립니다. 함께 뜨는 터미널 창을 닫으면 서버도 꺼집니다.
+
+직접 실행하려면:
 
 ```bash
 python3 -m http.server 8080
@@ -124,6 +126,12 @@ games/my-game/
 ├── index.html
 └── screenshots/
     └── gameplay.png    ← 이 이미지가 오락기 스크린에 표시됨
+```
+
+스크린샷을 추가하거나 바꾼 뒤에는 아래 명령을 실행하세요(macOS). `index.html`을 더블클릭해서 열 때 쓰는 `screenshots.js`가 갱신됩니다. 실행하지 않으면 그렇게 열었을 때 화면이 검게 나오거나 예전 이미지가 보입니다.
+
+```bash
+python3 tools/build-screenshots.py
 ```
 
 ### 5. 오락기 대수 변경 (선택)

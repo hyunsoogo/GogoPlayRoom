@@ -30,7 +30,7 @@ const GAMES = [
     path: 'games/escape/index.html',
     color: '#FF4444',
     description: '3D ESCAPE',
-    screenshot: 'games/escape/game-start.png',
+    screenshot: 'games/escape/screenshots/gameplay.png',
   },
   // comingSoon: 게임이 준비되면 이 플래그를 지우고 path/screenshot을 채운다
   {

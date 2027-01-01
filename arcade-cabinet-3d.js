@@ -233,7 +233,7 @@ function createScreen(game, W) {
   // Load screenshot texture
   const screenshotTex = game.comingSoon
     ? createComingSoonTexture(game)
-    : new THREE.TextureLoader().load(game.screenshot);
+    : new THREE.TextureLoader().load(getScreenshotSrc(game));
   screenshotTex.minFilter = THREE.LinearFilter;
 
   const screenMat = new THREE.MeshStandardMaterial({
@@ -296,6 +296,12 @@ function createScreen(game, W) {
   screenGroup.add(glassMesh);
 
   return screenGroup;
+}
+
+// file://로 열면 이미지 파일을 텍스처로 쓸 수 없어 screenshots.js의 data URI를 쓴다
+function getScreenshotSrc(game) {
+  const embedded = window.GAME_SCREENSHOTS && window.GAME_SCREENSHOTS[game.screenshot];
+  return (location.protocol === 'file:' && embedded) || game.screenshot;
 }
 
 // ===== Coming Soon Screen =====

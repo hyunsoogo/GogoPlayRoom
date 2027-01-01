@@ -1357,7 +1357,7 @@ class Game {
     for (const bar of this.level.bars) {
       if (bar.broken) continue;
       const ray = this.raycaster.ray;
-      if (bar.box.intersectsRay(ray)) {
+      if (ray.intersectsBox(bar.box)) {
         bar.hitCount++;
         this.audio.playClang();
 
@@ -1818,7 +1818,7 @@ class Game {
       for (const bar of this.level.bars) {
         if (bar.broken) continue;
         const ray = this.raycaster.ray;
-        if (bar.box.intersectsRay(ray)) {
+        if (ray.intersectsBox(bar.box)) {
           const remaining = CFG.BAR_HITS_TO_BREAK - bar.hitCount;
           msg = `[F] 철창 부수기 (${remaining}번 남음)`;
         }
